@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Haras des Songes — Écurie & Élevage Féerique</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Barre supérieure (HUD) -->
+    <header class="top-hud">
+      <div class="brand">
+        <span class="brand-icon">🦄</span>
+        <div>
+          <h1>Haras des Songes</h1>
+          <p class="subtitle">Écurie &amp; Élevage Féerique</p>
+        </div>
+      </div>
+
+      <div class="hud-stats">
+        <div class="stat-pill gold" title="Votre fortune en Écus">
+          <span class="pill-icon">🪙</span>
+          <span id="hud-coins">0</span>
+          <span class="pill-label">Écus</span>
+        </div>
+        <div class="stat-pill pink" title="Rubans gagnés en concours">
+          <span class="pill-icon">🎀</span>
+          <span id="hud-ribbons">0</span>
+          <span class="pill-label">Rubans</span>
+        </div>
+        <div class="stat-pill lavender" title="Chevaux / Capacité des écuries">
+          <span class="pill-icon">🐴</span>
+          <span id="hud-capacity">0 / 4</span>
+          <span class="pill-label">Boxes</span>
+        </div>
+        <div class="stat-pill sky" title="Temps du jeu">
+          <span class="pill-icon" id="hud-time-icon">☀️</span>
+          <span id="hud-day">Jour 1</span>
+          <span id="hud-clock" class="clock-sub">09:00</span>
+        </div>
+      </div>
+
+      <div class="hud-controls">
+        <div class="speed-group" role="group" aria-label="Vitesse du jeu">
+          <button class="speed-btn" data-speed="0" title="Pause">⏸</button>
+          <button class="speed-btn active" data-speed="1" title="Vitesse normale">1× </button>
+          <button class="speed-btn" data-speed="2" title="Rapide">2×</button>
+          <button class="speed-btn" data-speed="5" title="Très rapide">5×</button>
+        </div>
+        <button id="btn-reset" class="icon-btn" title="Recommencer une partie">🔄</button>
+      </div>
+    </header>
+
+    <!-- Contenu principal -->
+    <main class="main-layout">
+      <!-- Scène visuelle principale (Pré ou Écuries) -->
+      <section class="stage-card">
+        <div class="stage-header">
+          <div class="view-switcher">
+            <button id="view-pasture" class="view-btn active">🌸 Vue du Pré &amp; Troupeau</button>
+            <button id="view-stables" class="view-btn">🏡 Vue des Écuries</button>
+          </div>
+          <div class="stage-actions">
+            <button id="btn-care-all" class="btn-soft" title="Nourrir et caresser tout le troupeau d'un coup">
+              ✨ Tout chouchouter (<span id="care-all-cost">20</span> 🪙)
+            </button>
+          </div>
+        </div>
+
+        <div class="canvas-wrapper">
+          <canvas id="game-canvas" width="960" height="460"></canvas>
+          <div id="floating-effects" class="floating-effects"></div>
+          <div class="canvas-hint">💡 Cliquez sur un cheval ou un box pour interagir avec lui</div>
+        </div>
+      </section>
+
+      <!-- Panneau latéral : Fiche du cheval sélectionné -->
+      <aside class="inspector-card" id="inspector-panel">
+        <div class="empty-inspector" id="inspector-empty">
+          <div class="empty-illu">🐴✨</div>
+          <h3>Sélectionnez un cheval</h3>
+          <p>Cliquez sur un cheval dans le pré, dans son box ou dans la liste du troupeau pour voir son pedigree et prendre soin de lui.</p>
+        </div>
+        <div class="horse-details hidden" id="inspector-content"></div>
+      </aside>
+    </main>
+
+    <!-- Barre d'onglets de gestion -->
+    <section class="management-dock">
+      <nav class="dock-tabs">
+        <button class="dock-tab active" data-tab="herd">🐴 Mon Troupeau</button>
+        <button class="dock-tab" data-tab="breeding">💕 Élevage &amp; Poulinage <span id="badge-pregnant" class="badge hidden">0</span></button>
+        <button class="dock-tab" data-tab="competitions">🏆 Concours</button>
+        <button class="dock-tab" data-tab="market">🛍️ Marché &amp; Améliorations</button>
+      </nav>
+
+      <div class="dock-body">
+        <div id="tab-herd" class="tab-pane active"></div>
+        <div id="tab-breeding" class="tab-pane"></div>
+        <div id="tab-competitions" class="tab-pane"></div>
+        <div id="tab-market" class="tab-pane"></div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Notifications Toast -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

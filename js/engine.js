@@ -1,0 +1,533 @@
+import { COATS, BREEDING_MUTATIONS, MARKINGS, MARE_NAMES, STALLION_NAMES, COMPETITIONS, UPGRADES } from './data.js';
+
+const SAVE_KEY = 'haras_des_songes_v1';
+
+let nextId = 1;
+
+function randomFrom(arr) {
+  return arr[Math.floor(Math.random() * arr.length)];
+}
+
+function clamp(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function createHorse({
+  name,
+  gender,
+  coatId,
+  isFoal = false,
+  parents = null,
+  stats = null
+} = {}) {
+  const g = gender || (Math.random() < 0.5 ? 'Jument' : 'Étalon');
+  const defaultName = g === 'Jument' ? randomFrom(MARE_NAMES) : randomFrom(STALLION_NAMES);
+  const cId = coatId || randomFrom(['alezan', 'bai', 'palomino', 'gris']);
+  const coat = COATS[cId] || COATS.alezan;
+
+  const baseBonus = coat.rarity === 'Féerique' ? 22 : coat.rarity === 'Épique' ? 14 : coat.rarity === 'Rare' ? 8 : 0;
+
+  return {
+    id: nextId++,
+    name: name || defaultName,
+    gender: g,
+    coatId: coat.id,
+    marking: randomFrom(MARKINGS),
+    isFoal,
+    ageProgress: isFoal ? 0 : 100, // 0..100 -> adult at 100
+    parents, // { motherName, fatherName }
+    pregnant: false,
+    gestationProgress: 0, // 0..100
+    pendingFoal: null,
+    hunger: 85,
+    energy: 90,
+    happiness: 88,
+    cleanliness: 92,
+    stats: stats || {
+      elegance: Math.round(25 + Math.random() * 25 + baseBonus),
+      speed: Math.round(25 + Math.random() * 25 + baseBonus),
+      gentleness: Math.round(30 + Math.random() * 25 + baseBonus),
+      stamina: Math.round(25 + Math.random() * 25 + baseBonus)
+    },
+    ribbons: 0,
+    // Position & animation state for pasture view
+    x: 120 + Math.random() * 700,
+    y: 230 + Math.random() * 170,
+    vx: (Math.random() < 0.5 ? 1 : -1) * (14 + Math.random() * 18),
+    vy: (Math.random() - 0.5) * 10,
+    dir: Math.random() < 0.5 ? 1 : -1,
+    animOffset: Math.random() * Math.PI * 2,
+    grazingTimer: Math.random() * 4
+  };
+}
+
+export class GameEngine {
+  constructor() {
+    this.state = this.createInitialState();
+    this.listeners = new Set();
+    this.marketPool = [];
+    this.refreshMarket();
+  }
+
+  createInitialState() {
+    nextId = 1;
+    const starterMare = createHorse({ name: 'Pivoine', gender: 'Jument', coatId: 'palomino' });
+    const starterStallion = createHorse({ name: 'Saphir', gender: 'Étalon', coatId: 'bai' });
+    const starterFoal = createHorse({
+      name: 'Rosée',
+      gender: 'Jument',
+      coatId: 'alezan',
+      isFoal: true,
+      parents: { motherName: 'Pivoine', fatherName: 'Saphir' }
+    });
+
+    return {
+      coins: 350,
+      ribbons: 0,
+      day: 1,
+      timeMinutes: 9 * 60, // 09:00
+      speed: 1,
+      maxBoxes: 4,
+      upgrades: {
+        expand_stable: 0,
+        auto_groom: 0,
+        petal_fountain: 0
+      },
+      horses: [starterMare, starterStallion, starterFoal],
+      selectedHorseId: starterMare.id
+    };
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  notify(event = 'update', payload = null) {
+    for (const fn of this.listeners) {
+      fn(event, payload, this.state);
+    }
+  }
+
+  save() {
+    try {
+      localStorage.setItem(SAVE_KEY, JSON.stringify({
+        nextId,
+        state: this.state
+      }));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  load() {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.state && Array.isArray(parsed.state.horses)) {
+        nextId = parsed.nextId || 20;
+        this.state = parsed.state;
+        return true;
+      }
+    } catch {
+      return false;
+    }
+    return false;
+  }
+
+  reset() {
+    localStorage.removeItem(SAVE_KEY);
+    this.state = this.createInitialState();
+    this.refreshMarket();
+    this.notify('reset');
+  }
+
+  refreshMarket() {
+    const poolCoats = ['alezan', 'bai', 'palomino', 'gris', 'noir', 'isabelle', 'pie_lavande'];
+    this.marketPool = Array.from({ length: 4 }, () => {
+      const coatId = randomFrom(poolCoats);
+      const horse = createHorse({ coatId });
+      const coat = COATS[coatId];
+      horse.price = Math.round(coat.value * (0.9 + Math.random() * 0.25));
+      return horse;
+    });
+  }
+
+  tick(dtSeconds) {
+    if (this.state.speed === 0) return;
+    const simDt = dtSeconds * this.state.speed;
+
+    // Time progression: 1 real second at 1x = 4 game minutes
+    this.state.timeMinutes += simDt * 4;
+    if (this.state.timeMinutes >= 24 * 60) {
+      this.state.timeMinutes -= 24 * 60;
+      this.state.day += 1;
+      this.notify('toast', `☀️ Jour ${this.state.day} se lève sur le Haras !`);
+    }
+
+    const groomLevel = this.state.upgrades.auto_groom || 0;
+    const fountainLevel = this.state.upgrades.petal_fountain || 0;
+
+    for (const horse of this.state.horses) {
+      // Needs decay gently
+      horse.hunger = clamp(horse.hunger - simDt * 0.45, 0, 100);
+      horse.energy = clamp(horse.energy - simDt * 0.30, 0, 100);
+      horse.happiness = clamp(horse.happiness - simDt * 0.32, 0, 100);
+      horse.cleanliness = clamp(horse.cleanliness - simDt * 0.35, 0, 100);
+
+      // Auto-care upgrades
+      if (groomLevel > 0) {
+        horse.hunger = clamp(horse.hunger + simDt * 0.42 * groomLevel, 0, 100);
+        horse.cleanliness = clamp(horse.cleanliness + simDt * 0.40 * groomLevel, 0, 100);
+      }
+      if (fountainLevel > 0) {
+        horse.happiness = clamp(horse.happiness + simDt * 0.38 * fountainLevel, 0, 100);
+      }
+
+      // Foal growth (~60s at 1x)
+      if (horse.isFoal) {
+        horse.ageProgress += simDt * 1.7;
+        if (horse.ageProgress >= 100) {
+          horse.ageProgress = 100;
+          horse.isFoal = false;
+          this.notify('toast', `✨ ${horse.name} a bien grandi et est maintenant adulte !`);
+        }
+      }
+
+      // Gestation (~45s at 1x, faster with fountain)
+      if (horse.pregnant && horse.pendingFoal) {
+        const speedMult = 1 + fountainLevel * 0.25;
+        horse.gestationProgress += simDt * 2.25 * speedMult;
+        if (horse.gestationProgress >= 100) {
+          this.giveBirth(horse);
+        }
+      }
+
+      // Pasture movement
+      this.updateHorseMovement(horse, dtSeconds);
+    }
+  }
+
+  updateHorseMovement(horse, dt) {
+    if (horse.grazingTimer > 0) {
+      horse.grazingTimer -= dt;
+      if (horse.grazingTimer <= 0) {
+        horse.vx = (Math.random() < 0.5 ? 1 : -1) * (14 + Math.random() * 20);
+        horse.vy = (Math.random() - 0.5) * 12;
+        horse.dir = horse.vx >= 0 ? 1 : -1;
+      }
+      return;
+    }
+
+    horse.x += horse.vx * dt;
+    horse.y += horse.vy * dt;
+
+    if (horse.x < 75) { horse.x = 75; horse.vx = Math.abs(horse.vx); horse.dir = 1; }
+    if (horse.x > 885) { horse.x = 885; horse.vx = -Math.abs(horse.vx); horse.dir = -1; }
+    if (horse.y < 215) { horse.y = 215; horse.vy = Math.abs(horse.vy); }
+    if (horse.y > 410) { horse.y = 410; horse.vy = -Math.abs(horse.vy); }
+
+    if (Math.random() < dt * 0.22) {
+      horse.grazingTimer = 2.5 + Math.random() * 3.5;
+    }
+  }
+
+  getHorse(id) {
+    return this.state.horses.find(h => h.id === id) || null;
+  }
+
+  careHorse(horseId, action) {
+    const horse = this.getHorse(horseId);
+    if (!horse) return false;
+
+    if (action === 'feed') {
+      if (this.state.coins < 5) {
+        this.notify('toast', '🪙 Pas assez d\'Écus pour acheter des friandises (5 Écus).');
+        return false;
+      }
+      this.state.coins -= 5;
+      horse.hunger = clamp(horse.hunger + 35, 0, 100);
+      horse.happiness = clamp(horse.happiness + 10, 0, 100);
+      this.notify('effect', { horseId, symbol: '🥕' });
+    } else if (action === 'pet') {
+      horse.happiness = clamp(horse.happiness + 25, 0, 100);
+      this.notify('effect', { horseId, symbol: '💖' });
+    } else if (action === 'clean') {
+      horse.cleanliness = 100;
+      horse.happiness = clamp(horse.happiness + 12, 0, 100);
+      this.notify('effect', { horseId, symbol: '✨' });
+    } else if (action === 'rest') {
+      horse.energy = clamp(horse.energy + 40, 0, 100);
+      this.notify('effect', { horseId, symbol: '💤' });
+    } else if (action === 'train') {
+      if (horse.energy < 25 || horse.hunger < 25) {
+        this.notify('toast', `🐴 ${horse.name} est trop fatigué(e) ou a faim pour s'entraîner !`);
+        return false;
+      }
+      horse.energy = clamp(horse.energy - 22, 0, 100);
+      horse.hunger = clamp(horse.hunger - 15, 0, 100);
+      horse.stats.elegance = Math.min(100, horse.stats.elegance + 2);
+      horse.stats.speed = Math.min(100, horse.stats.speed + 2);
+      horse.stats.stamina = Math.min(100, horse.stats.stamina + 2);
+      this.notify('effect', { horseId, symbol: '🌟' });
+    }
+
+    this.save();
+    this.notify('update');
+    return true;
+  }
+
+  careAll() {
+    const cost = this.state.horses.length * 6;
+    if (this.state.coins < cost) {
+      this.notify('toast', `🪙 Il faut ${cost} Écus pour chouchouter tout le troupeau.`);
+      return;
+    }
+    this.state.coins -= cost;
+    for (const h of this.state.horses) {
+      h.hunger = 100;
+      h.happiness = 100;
+      h.cleanliness = 100;
+      h.energy = clamp(h.energy + 25, 0, 100);
+      this.notify('effect', { horseId: h.id, symbol: '💖' });
+    }
+    this.notify('toast', '✨ Tout le troupeau rayonne de bonheur !');
+    this.save();
+    this.notify('update');
+  }
+
+  predictCoatProbabilities(mare, stallion) {
+    const probs = {};
+    const mCoat = mare.coatId;
+    const sCoat = stallion.coatId;
+
+    let mutation = null;
+    for (const mut of BREEDING_MUTATIONS) {
+      if (
+        (mut.parents[0] === mCoat && mut.parents[1] === sCoat) ||
+        (mut.parents[1] === mCoat && mut.parents[0] === sCoat)
+      ) {
+        mutation = mut;
+        break;
+      }
+    }
+
+    const mutChance = mutation ? mutation.chance : 0;
+    const parentShare = (1 - mutChance) / 2;
+
+    probs[mCoat] = (probs[mCoat] || 0) + parentShare;
+    probs[sCoat] = (probs[sCoat] || 0) + parentShare;
+    if (mutation) {
+      probs[mutation.child] = (probs[mutation.child] || 0) + mutChance;
+    }
+
+    return probs;
+  }
+
+  breed(mareId, stallionId) {
+    const mare = this.getHorse(mareId);
+    const stallion = this.getHorse(stallionId);
+    if (!mare || !stallion) return false;
+
+    if (mare.isFoal || stallion.isFoal) {
+      this.notify('toast', '🍼 Les poulains doivent devenir adultes avant de se reproduire.');
+      return false;
+    }
+    if (mare.pregnant) {
+      this.notify('toast', `💕 ${mare.name} attend déjà un poulain !`);
+      return false;
+    }
+    if (this.state.horses.length >= this.state.maxBoxes) {
+      this.notify('toast', '🏡 L\'écurie est pleine ! Agrandissez-la ou vendez un cheval.');
+      return false;
+    }
+    if (this.state.coins < 40) {
+      this.notify('toast', '🪙 La saillie et les soins prénataux coûtent 40 Écus.');
+      return false;
+    }
+
+    this.state.coins -= 40;
+    const probs = this.predictCoatProbabilities(mare, stallion);
+    const roll = Math.random();
+    let acc = 0;
+    let chosenCoat = mare.coatId;
+    for (const [cId, p] of Object.entries(probs)) {
+      acc += p;
+      if (roll <= acc) {
+        chosenCoat = cId;
+        break;
+      }
+    }
+
+    const avgStat = (key) => Math.min(100, Math.round((mare.stats[key] + stallion.stats[key]) / 2 + 2 + Math.random() * 6));
+    mare.pregnant = true;
+    mare.gestationProgress = 0;
+    mare.pendingFoal = {
+      coatId: chosenCoat,
+      parents: { motherName: mare.name, fatherName: stallion.name },
+      stats: {
+        elegance: avgStat('elegance'),
+        speed: avgStat('speed'),
+        gentleness: avgStat('gentleness'),
+        stamina: avgStat('stamina')
+      }
+    };
+
+    this.notify('toast', `💕 Merveilleux ! ${mare.name} attend un poulain de ${stallion.name} !`);
+    this.save();
+    this.notify('update');
+    return true;
+  }
+
+  giveBirth(mare) {
+    if (this.state.horses.length >= this.state.maxBoxes) {
+      mare.gestationProgress = 99;
+      return;
+    }
+    const info = mare.pendingFoal;
+    const foal = createHorse({
+      coatId: info.coatId,
+      isFoal: true,
+      parents: info.parents,
+      stats: info.stats
+    });
+    // Place foal near mother
+    foal.x = clamp(mare.x + 35, 80, 870);
+    foal.y = clamp(mare.y + 15, 220, 405);
+
+    this.state.horses.push(foal);
+    mare.pregnant = false;
+    mare.gestationProgress = 0;
+    mare.pendingFoal = null;
+
+    const coatName = COATS[foal.coatId].name;
+    this.notify('toast', `🎀 Carnet rose ! ${foal.name} (${coatName}) vient de naître !`);
+    this.notify('effect', { horseId: foal.id, symbol: '🎀' });
+    this.save();
+    this.notify('update');
+  }
+
+  enterCompetition(horseId, compId) {
+    const horse = this.getHorse(horseId);
+    const comp = COMPETITIONS.find(c => c.id === compId);
+    if (!horse || !comp) return;
+
+    if (horse.isFoal) {
+      this.notify('toast', '🍼 Les poulains ne peuvent pas encore participer aux concours.');
+      return;
+    }
+    if (horse.energy < 30) {
+      this.notify('toast', `💤 ${horse.name} manque d'énergie pour concourir.`);
+      return;
+    }
+    if (this.state.coins < comp.entryFee) {
+      this.notify('toast', `🪙 Frais d'inscription insuffisants (${comp.entryFee} Écus).`);
+      return;
+    }
+
+    this.state.coins -= comp.entryFee;
+    horse.energy = clamp(horse.energy - 30, 0, 100);
+
+    const scoreBase = comp.stat === 'mixed'
+      ? (horse.stats.elegance + horse.stats.stamina) / 2
+      : horse.stats[comp.stat];
+    const moodBonus = (horse.happiness + horse.cleanliness) / 20; // up to +10
+    const totalScore = scoreBase + moodBonus + Math.random() * 18;
+    const threshold = comp.minStat + 22;
+
+    if (totalScore >= threshold) {
+      this.state.coins += comp.rewardCoins;
+      this.state.ribbons += comp.rewardRibbons;
+      horse.ribbons += comp.rewardRibbons;
+      this.notify('toast', `🏆 Victoire ! ${horse.name} remporte ${comp.rewardCoins} Écus et ${comp.rewardRibbons} ruban(s) !`);
+      this.notify('effect', { horseId: horse.id, symbol: '🏆' });
+    } else {
+      const consolation = Math.round(comp.entryFee * 0.6);
+      this.state.coins += consolation;
+      this.notify('toast', `🌸 Bel effort de ${horse.name} ! Prix d'encouragement : ${consolation} Écus.`);
+    }
+
+    this.save();
+    this.notify('update');
+  }
+
+  buyMarketHorse(index) {
+    const candidate = this.marketPool[index];
+    if (!candidate) return;
+    if (this.state.horses.length >= this.state.maxBoxes) {
+      this.notify('toast', '🏡 Plus de box disponible ! Agrandissez l\'écurie.');
+      return;
+    }
+    if (this.state.coins < candidate.price) {
+      this.notify('toast', '🪙 Pas assez d\'Écus pour accueillir ce cheval.');
+      return;
+    }
+
+    this.state.coins -= candidate.price;
+    const newHorse = createHorse({
+      name: candidate.name,
+      gender: candidate.gender,
+      coatId: candidate.coatId,
+      stats: candidate.stats
+    });
+    this.state.horses.push(newHorse);
+    this.state.selectedHorseId = newHorse.id;
+    this.marketPool.splice(index, 1);
+
+    this.notify('toast', `🐴 Bienvenue à ${newHorse.name} dans votre haras !`);
+    this.save();
+    this.notify('update');
+  }
+
+  sellHorse(horseId) {
+    if (this.state.horses.length <= 1) {
+      this.notify('toast', '🐴 Vous devez garder au moins un cheval dans votre écurie !');
+      return;
+    }
+    const idx = this.state.horses.findIndex(h => h.id === horseId);
+    if (idx === -1) return;
+    const horse = this.state.horses[idx];
+    const value = this.getHorseValue(horse);
+
+    this.state.coins += value;
+    this.state.horses.splice(idx, 1);
+    if (this.state.selectedHorseId === horseId) {
+      this.state.selectedHorseId = this.state.horses[0]?.id || null;
+    }
+
+    this.notify('toast', `🪙 ${horse.name} a rejoint un autre haras pour ${value} Écus.`);
+    this.save();
+    this.notify('update');
+  }
+
+  getHorseValue(horse) {
+    const coat = COATS[horse.coatId] || COATS.alezan;
+    const statAvg = (horse.stats.elegance + horse.stats.speed + horse.stats.gentleness + horse.stats.stamina) / 4;
+    const ageMult = horse.isFoal ? 0.65 : 1;
+    return Math.round((coat.value + statAvg * 2 + horse.ribbons * 25) * ageMult);
+  }
+
+  buyUpgrade(upgradeId) {
+    const upg = UPGRADES.find(u => u.id === upgradeId);
+    if (!upg) return;
+    const level = this.state.upgrades[upgradeId] || 0;
+    if (level >= upg.maxLevel) return;
+
+    const cost = Math.round(upg.baseCost * Math.pow(1.6, level));
+    if (this.state.coins < cost) {
+      this.notify('toast', `🪙 Il vous manque des Écus (${cost} requis).`);
+      return;
+    }
+
+    this.state.coins -= cost;
+    this.state.upgrades[upgradeId] = level + 1;
+    if (upgradeId === 'expand_stable') {
+      this.state.maxBoxes += 2;
+    }
+
+    this.notify('toast', `✨ Amélioration débloquée : ${upg.name} !`);
+    this.save();
+    this.notify('update');
+  }
+}
