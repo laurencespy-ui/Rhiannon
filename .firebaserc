@@ -1,0 +1,15 @@
+{
+  "projects": {
+    "default": "rhiannon-30ac3"
+  },
+  "targets": {
+    "rhiannon-30ac3": {
+      "hosting": {
+        "jeu-cible": [
+          "rhiannon-game"
+        ]
+      }
+    }
+  },
+  "etags": {}
+}
