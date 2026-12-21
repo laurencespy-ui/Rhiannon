@@ -85,7 +85,7 @@ subscribeAuth(async (user) => {
     appShell.classList.remove('hidden');
     const stableTitle = user.displayName || 'Mon Écurie';
     document.getElementById('hud-stable-title').textContent = stableTitle;
-    document.getElementById('hud-stable-subtitle').textContent = 'Haras des Songes • Élevage Féerique';
+    document.getElementById('hud-stable-subtitle').textContent = 'Rhiannon • Élevage Féerique';
     await engine.setUser(user.uid);
     ui.renderAll();
   } else {

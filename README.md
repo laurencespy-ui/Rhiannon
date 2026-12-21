@@ -1,4 +1,4 @@
-# 🦄 Haras des Songes — Écurie & Élevage Féerique
+# 🦄 Rhiannon — Écurie & Élevage Féerique
 
 Jeu de gestion d'écurie et d'élevage dans le navigateur, avec simulation en temps réel / semi-active et esthétique pastel.
 
