@@ -10,14 +10,47 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="app-shell">
+  <div id="auth-screen" class="auth-overlay">
+    <div class="auth-card">
+      <div class="auth-header">
+        <div class="auth-logo">🦄</div>
+        <h2>Haras des Songes</h2>
+        <p>Connectez-vous à votre écurie pour retrouver vos chevaux</p>
+      </div>
+
+      <div class="auth-tabs">
+        <button type="button" id="auth-tab-login" class="auth-tab active">Se connecter</button>
+        <button type="button" id="auth-tab-register" class="auth-tab">Créer une écurie</button>
+      </div>
+
+      <form id="auth-form" class="auth-form">
+        <div class="form-group">
+          <label for="auth-stable-name">🏡 Nom de l'écurie</label>
+          <input type="text" id="auth-stable-name" placeholder="Ex : Écurie des Roses" required minlength="2" maxlength="32" autocomplete="username" />
+        </div>
+
+        <div class="form-group">
+          <label for="auth-password">🔑 Mot de passe</label>
+          <input type="password" id="auth-password" placeholder="6 caractères minimum" required minlength="6" autocomplete="current-password" />
+        </div>
+
+        <div id="auth-error" class="auth-error hidden"></div>
+
+        <button type="submit" id="auth-submit" class="btn-primary auth-submit-btn">
+          ✨ Entrer dans mon écurie
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <div class="app-shell hidden" id="app-shell">
     <!-- Barre supérieure (HUD) -->
     <header class="top-hud">
       <div class="brand">
         <span class="brand-icon">🦄</span>
         <div>
-          <h1>Haras des Songes</h1>
-          <p class="subtitle">Écurie &amp; Élevage Féerique</p>
+          <h1 id="hud-stable-title">Haras des Songes</h1>
+          <p class="subtitle" id="hud-stable-subtitle">Écurie &amp; Élevage Féerique</p>
         </div>
       </div>
 
@@ -52,6 +85,7 @@
           <button class="speed-btn" data-speed="5" title="Très rapide">5×</button>
         </div>
         <button id="btn-reset" class="icon-btn" title="Recommencer une partie">🔄</button>
+        <button id="btn-logout" class="icon-btn" title="Se déconnecter">🚪</button>
       </div>
     </header>
 

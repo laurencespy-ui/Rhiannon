@@ -63,10 +63,21 @@ export function createHorse({
 
 export class GameEngine {
   constructor() {
+    this.saveKey = SAVE_KEY;
     this.state = this.createInitialState();
     this.listeners = new Set();
     this.marketPool = [];
     this.refreshMarket();
+  }
+
+  setUser(uid) {
+    this.saveKey = uid ? `${SAVE_KEY}_${uid}` : SAVE_KEY;
+    if (!this.load()) {
+      this.state = this.createInitialState();
+      this.refreshMarket();
+      this.save();
+    }
+    this.notify('reset');
   }
 
   createInitialState() {
@@ -111,7 +122,7 @@ export class GameEngine {
 
   save() {
     try {
-      localStorage.setItem(SAVE_KEY, JSON.stringify({
+      localStorage.setItem(this.saveKey, JSON.stringify({
         nextId,
         state: this.state
       }));
@@ -122,7 +133,7 @@ export class GameEngine {
 
   load() {
     try {
-      const raw = localStorage.getItem(SAVE_KEY);
+      const raw = localStorage.getItem(this.saveKey);
       if (!raw) return false;
       const parsed = JSON.parse(raw);
       if (parsed && parsed.state && Array.isArray(parsed.state.horses)) {
@@ -137,7 +148,7 @@ export class GameEngine {
   }
 
   reset() {
-    localStorage.removeItem(SAVE_KEY);
+    localStorage.removeItem(this.saveKey);
     this.state = this.createInitialState();
     this.refreshMarket();
     this.notify('reset');
