@@ -1,4 +1,6 @@
 import { COATS, BREEDING_MUTATIONS, MARKINGS, MARE_NAMES, STALLION_NAMES, COMPETITIONS, UPGRADES } from './data.js';
+import { db } from './firebase-config.js';
+import { doc, getDoc, setDoc } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 
 const SAVE_KEY = 'haras_des_songes_v1';
 
@@ -63,16 +65,27 @@ export function createHorse({
 
 export class GameEngine {
   constructor() {
+    this.uid = null;
     this.saveKey = SAVE_KEY;
+    this.cloudSaveTimer = null;
     this.state = this.createInitialState();
     this.listeners = new Set();
     this.marketPool = [];
     this.refreshMarket();
   }
 
-  setUser(uid) {
+  async setUser(uid) {
+    this.uid = uid || null;
     this.saveKey = uid ? `${SAVE_KEY}_${uid}` : SAVE_KEY;
-    if (!this.load()) {
+
+    let loaded = false;
+    if (this.uid) {
+      loaded = await this.loadFromCloud();
+    }
+    if (!loaded) {
+      loaded = this.load();
+    }
+    if (!loaded) {
       this.state = this.createInitialState();
       this.refreshMarket();
       this.save();
@@ -129,6 +142,61 @@ export class GameEngine {
     } catch {
       // Ignore storage quota errors
     }
+
+    if (this.uid) {
+      clearTimeout(this.cloudSaveTimer);
+      this.cloudSaveTimer = setTimeout(() => this.saveToCloud(), 800);
+    }
+  }
+
+  async saveToCloud() {
+    if (!this.uid) return;
+    try {
+      const payload = {
+        coins: Number(this.state.coins) || 0,
+        ribbons: Math.floor(this.state.ribbons) || 0,
+        day: Math.max(1, Math.floor(this.state.day) || 1),
+        timeMinutes: clamp(Number(this.state.timeMinutes) || 0, 0, 1439.99),
+        speed: [0, 1, 2, 5].includes(this.state.speed) ? this.state.speed : 1,
+        maxBoxes: clamp(Math.floor(this.state.maxBoxes) || 4, 4, 20),
+        upgrades: this.state.upgrades || {},
+        horses: (this.state.horses || []).slice(0, 20),
+        selectedHorseId: this.state.selectedHorseId ?? null,
+        nextId: Math.max(1, Math.floor(nextId) || 1),
+        updatedAt: Date.now()
+      };
+      await setDoc(doc(db, 'stables', this.uid), payload);
+    } catch (err) {
+      console.warn('Firestore save skipped:', err?.message || err);
+    }
+  }
+
+  async loadFromCloud() {
+    if (!this.uid) return false;
+    try {
+      const snap = await getDoc(doc(db, 'stables', this.uid));
+      if (!snap.exists()) return false;
+      const data = snap.data();
+      if (data && Array.isArray(data.horses)) {
+        nextId = data.nextId || 20;
+        this.state = {
+          coins: data.coins ?? 350,
+          ribbons: data.ribbons ?? 0,
+          day: data.day ?? 1,
+          timeMinutes: data.timeMinutes ?? 9 * 60,
+          speed: data.speed ?? 1,
+          maxBoxes: data.maxBoxes ?? 4,
+          upgrades: data.upgrades ?? { expand_stable: 0, auto_groom: 0, petal_fountain: 0 },
+          horses: data.horses,
+          selectedHorseId: data.selectedHorseId ?? data.horses[0]?.id ?? null
+        };
+        localStorage.setItem(this.saveKey, JSON.stringify({ nextId, state: this.state }));
+        return true;
+      }
+    } catch (err) {
+      console.warn('Firestore load skipped:', err?.message || err);
+    }
+    return false;
   }
 
   load() {

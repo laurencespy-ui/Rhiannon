@@ -78,7 +78,7 @@ document.getElementById('btn-logout').addEventListener('click', async () => {
   ui.showToast('👋 Vous êtes déconnecté(e) de votre écurie.');
 });
 
-subscribeAuth((user) => {
+subscribeAuth(async (user) => {
   if (user) {
     isAuthenticated = true;
     authScreen.classList.add('hidden');
@@ -86,7 +86,7 @@ subscribeAuth((user) => {
     const stableTitle = user.displayName || 'Mon Écurie';
     document.getElementById('hud-stable-title').textContent = stableTitle;
     document.getElementById('hud-stable-subtitle').textContent = 'Haras des Songes • Élevage Féerique';
-    engine.setUser(user.uid);
+    await engine.setUser(user.uid);
     ui.renderAll();
   } else {
     isAuthenticated = false;
