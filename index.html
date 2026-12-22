@@ -55,22 +55,22 @@
       </div>
 
       <div class="hud-stats">
-        <div class="stat-pill gold" title="Votre fortune en Écus">
+        <div class="stat-pill gold" data-tooltip="Votre fortune en Écus">
           <span class="pill-icon">🪙</span>
           <span id="hud-coins">0</span>
           <span class="pill-label">Écus</span>
         </div>
-        <div class="stat-pill pink" title="Rubans gagnés en concours">
+        <div class="stat-pill pink" data-tooltip="Rubans gagnés en concours">
           <span class="pill-icon">🎀</span>
           <span id="hud-ribbons">0</span>
           <span class="pill-label">Rubans</span>
         </div>
-        <div class="stat-pill lavender" title="Chevaux / Capacité des écuries">
+        <div class="stat-pill lavender" data-tooltip="Chevaux / places dans les écuries">
           <span class="pill-icon">🐴</span>
           <span id="hud-capacity">0 / 4</span>
           <span class="pill-label">Boxes</span>
         </div>
-        <div class="stat-pill sky" title="Temps du jeu">
+        <div class="stat-pill sky" data-tooltip="Jour et heure dans le jeu">
           <span class="pill-icon" id="hud-time-icon">☀️</span>
           <span id="hud-day">Jour 1</span>
           <span id="hud-clock" class="clock-sub">09:00</span>
@@ -79,13 +79,13 @@
 
       <div class="hud-controls">
         <div class="speed-group" role="group" aria-label="Vitesse du jeu">
-          <button class="speed-btn" data-speed="0" title="Pause">⏸</button>
-          <button class="speed-btn active" data-speed="1" title="Vitesse normale">1× </button>
-          <button class="speed-btn" data-speed="2" title="Rapide">2×</button>
-          <button class="speed-btn" data-speed="5" title="Très rapide">5×</button>
+          <button class="speed-btn" data-speed="0" data-tooltip="Mettre le jeu en pause" aria-label="Pause">⏸</button>
+          <button class="speed-btn active" data-speed="1" data-tooltip="Vitesse normale" aria-label="Vitesse normale">1×</button>
+          <button class="speed-btn" data-speed="2" data-tooltip="Temps 2 fois plus rapide" aria-label="Vitesse 2 fois">2×</button>
+          <button class="speed-btn" data-speed="5" data-tooltip="Temps 5 fois plus rapide" aria-label="Vitesse 5 fois">5×</button>
         </div>
-        <button id="btn-reset" class="icon-btn" title="Recommencer une partie">🔄</button>
-        <button id="btn-logout" class="icon-btn" title="Se déconnecter">🚪</button>
+        <button id="btn-reset" class="icon-btn" data-tooltip="Recommencer une nouvelle partie" data-tooltip-align="right" aria-label="Recommencer une nouvelle partie">🔄</button>
+        <button id="btn-logout" class="icon-btn" data-tooltip="Se déconnecter" data-tooltip-align="right" aria-label="Se déconnecter">🚪</button>
       </div>
     </header>
 
@@ -99,7 +99,7 @@
             <button id="view-stables" class="view-btn">🏡 Vue des Écuries</button>
           </div>
           <div class="stage-actions">
-            <button id="btn-care-all" class="btn-soft" title="Nourrir et caresser tout le troupeau d'un coup">
+            <button id="btn-care-all" class="btn-soft" data-tooltip="Nourrir et caresser tout le troupeau d'un coup">
               ✨ Tout chouchouter (<span id="care-all-cost">20</span> 🪙)
             </button>
           </div>

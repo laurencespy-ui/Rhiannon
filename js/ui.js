@@ -8,7 +8,7 @@ function genotypeHtml(genes) {
   return visibleLoci(genes).map((k) => {
     const pair = genes[k];
     const mutant = pair.includes(LOCI[k].alleles[0]) && !LOCI[k].always;
-    return `<span class="gene-pill${mutant ? ' gene-pill-dilution' : ''}" title="${LOCI[k].name}">${alleleLabel(k, pair[0])}/${alleleLabel(k, pair[1])}</span>`;
+    return `<span class="gene-pill${mutant ? ' gene-pill-dilution' : ''}" data-tooltip="${LOCI[k].name}" tabindex="0">${alleleLabel(k, pair[0])}/${alleleLabel(k, pair[1])}</span>`;
   }).join('');
 }
 
@@ -21,6 +21,7 @@ export class UIController {
     this.engine = engine;
     this.renderer = renderer;
     this.watchTouches();
+    this.setupTooltipLongPress();
     this.activeTab = 'herd';
     this.selectedMareId = null;
     this.selectedStallionId = null;
@@ -220,6 +221,44 @@ export class UIController {
     });
   }
 
+  // ---- Info-bulles sur téléphone ----
+  // Un appui long (0,45 s) sur un élément à info-bulle l'affiche, sans déclencher le bouton.
+  setupTooltipLongPress() {
+    let timer = null;
+    let shownOn = null;
+    let suppressClick = false;
+    const hide = () => {
+      document.querySelectorAll('.tooltip-visible').forEach((el) => el.classList.remove('tooltip-visible'));
+    };
+    document.addEventListener('touchstart', (e) => {
+      const el = e.target.closest?.('[data-tooltip]');
+      clearTimeout(timer);
+      hide();
+      suppressClick = false;
+      if (!el) return;
+      timer = setTimeout(() => {
+        el.classList.add('tooltip-visible');
+        shownOn = el;
+        suppressClick = true;
+        clearTimeout(this._tooltipHide);
+        this._tooltipHide = setTimeout(hide, 2200);
+      }, 450);
+    }, { passive: true });
+    ['touchend', 'touchcancel', 'touchmove'].forEach((ev) => document.addEventListener(ev, () => clearTimeout(timer), { passive: true }));
+    // Après un appui long, le « clic » qui suit est ignoré (on voulait juste lire l'info-bulle)
+    document.addEventListener('click', (e) => {
+      if (suppressClick && shownOn && shownOn.contains(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      suppressClick = false;
+    }, true);
+    // Pas de menu « copier/partager » d'iOS sur un appui long
+    document.addEventListener('contextmenu', (e) => {
+      if (e.target.closest?.('[data-tooltip]')) e.preventDefault();
+    });
+  }
+
   // ---- Mobile : ne pas redessiner sous le doigt ----
   // Sur iPhone, si un bouton est remplacé entre le moment où l'on pose le doigt
   // et celui où on le lève, l'appui est perdu. On suit donc les appuis en cours.
@@ -326,13 +365,13 @@ export class UIController {
         <div>
           <div class="horse-title-row">
             <h3>${horse.name}</h3>
-            ${horse.isFoal ? `<button class="rename-btn" id="btn-rename-horse" title="Choisir le nom du poulain">✏️</button>` : ''}
+            ${horse.isFoal ? `<button class="rename-btn" id="btn-rename-horse" data-tooltip="Choisir le nom du poulain" aria-label="Choisir le nom du poulain">✏️</button>` : ''}
             <span class="rarity-tag rarity-${coat.rarity}">${coat.rarity}</span>
           </div>
           <div class="horse-meta">${horse.gender} • ${ageLabel}</div>
           <div class="horse-meta">Robe : ${horseCoatName(horse)} • ${horse.marking}</div>
           <div class="horse-meta genes-row" title="${escapeHtml(coat.desc || '')}">🧬 ${genotypeHtml(horse.genes)}</div>
-          ${isGrey(horse.genes) ? `<div class="horse-meta grey-row" title="Le gène Gris fait blanchir la robe avec l'âge">🤍 ${greyStage(horse.greyLevel || 0).name} <span class="grey-bar"><span style="width:${Math.round(Math.min(100, (horse.greyLevel || 0) / GREY_MAX * 100))}%"></span></span></div>` : ''}
+          ${isGrey(horse.genes) ? `<div class="horse-meta grey-row" data-tooltip="Le gène Gris fait blanchir la robe avec l'âge">🤍 ${greyStage(horse.greyLevel || 0).name} <span class="grey-bar"><span style="width:${Math.round(Math.min(100, (horse.greyLevel || 0) / GREY_MAX * 100))}%"></span></span></div>` : ''}
         </div>
       </div>
 
@@ -580,7 +619,7 @@ export class UIController {
                 <div class="entity-card friend-card">
                   <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
                     <strong style="font-size:1.05rem; color: var(--pink-deep);">🏡 ${escapeHtml(f.name)}</strong>
-                    <button class="friend-remove" data-remove="${escapeHtml(f.uid)}" title="Retirer de mes amis">✕</button>
+                    <button class="friend-remove" data-remove="${escapeHtml(f.uid)}" data-tooltip="Retirer de mes amis" data-tooltip-align="right" aria-label="Retirer de mes amis">✕</button>
                   </div>
                   <div style="font-size:0.8rem; color: var(--text-muted); font-weight:700;">Amis depuis le ${dateFr(f.since)}</div>
                   <div class="friend-gift-btns">
