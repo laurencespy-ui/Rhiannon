@@ -1,22 +1,31 @@
 import { GameEngine } from './engine.js';
 import { SceneRenderer } from './renderer.js';
 import { UIController } from './ui.js';
+import { SocialService } from './social.js';
 import { registerStable, loginStable, logoutStable, subscribeAuth } from './auth.js';
 
 const canvas = document.getElementById('game-canvas');
 const engine = new GameEngine();
 const renderer = new SceneRenderer(canvas, engine);
 const ui = new UIController(engine, renderer);
+const social = new SocialService(engine);
+ui.setSocial(social);
 
 let isAuthenticated = false;
 
 engine.subscribe((event, payload) => {
   if (event === 'toast') {
     ui.showToast(payload);
+  } else if (event === 'lethal') {
+    ui.showLethalBirth(payload);
+  } else if (event === 'birth') {
+    ui.promptFoalName(payload.horseId, true);
   } else if (event === 'effect') {
     ui.spawnEffect(payload.horseId, payload.symbol);
   } else if (event === 'update' || event === 'reset') {
     ui.renderAll();
+    // Un box s'est peut-être libéré pour un cheval offert en attente
+    social.retryPendingGifts();
   }
 });
 
@@ -63,6 +72,8 @@ authForm.addEventListener('submit', async (e) => {
     } else {
       const user = await registerStable(stableInput.value, passwordInput.value);
       document.getElementById('hud-stable-title').textContent = user.displayName || stableInput.value.trim();
+      // Le nom d'écurie est enregistré juste après la création du compte : on met l'annuaire à jour
+      social.start(user);
     }
     passwordInput.value = '';
   } catch (err) {
@@ -88,8 +99,10 @@ subscribeAuth(async (user) => {
     document.getElementById('hud-stable-subtitle').textContent = 'Rhiannon • Élevage Féerique';
     await engine.setUser(user.uid);
     ui.renderAll();
+    social.start(user);
   } else {
     isAuthenticated = false;
+    social.stop();
     appShell.classList.add('hidden');
     authScreen.classList.remove('hidden');
   }
@@ -110,11 +123,7 @@ function loop(now) {
     uiSyncTimer += dt;
     if (uiSyncTimer >= 0.5) {
       uiSyncTimer = 0;
-      ui.renderHUD();
-      ui.renderInspector();
-      if (ui.activeTab === 'herd' || ui.activeTab === 'breeding') {
-        ui.renderActiveTab();
-      }
+      ui.periodicRefresh();
     }
   }
 

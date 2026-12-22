@@ -1,4 +1,5 @@
-import { COATS, BREEDING_MUTATIONS, MARKINGS, MARE_NAMES, STALLION_NAMES, COMPETITIONS, UPGRADES } from './data.js';
+import { randomGenotype, randomGenotypeForCoat, phenotype, inherit, predictCoats, sanitizeGenes, migrateHorse, isGrey, greyRate, greyStage, randomGreySpeed, GREY_MAX, horseCoatName, isLethal } from './genetics.js';
+import { COATS, MARKINGS, MARE_NAMES, STALLION_NAMES, COMPETITIONS, UPGRADES } from './data.js';
 import { db } from './firebase-config.js';
 import { doc, getDoc, setDoc } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 
@@ -18,14 +19,17 @@ export function createHorse({
   name,
   gender,
   coatId,
+  genes,
   isFoal = false,
   parents = null,
   stats = null
 } = {}) {
   const g = gender || (Math.random() < 0.5 ? 'Jument' : 'Étalon');
   const defaultName = g === 'Jument' ? randomFrom(MARE_NAMES) : randomFrom(STALLION_NAMES);
-  const cId = coatId || randomFrom(['alezan', 'bai', 'palomino', 'gris']);
-  const coat = COATS[cId] || COATS.alezan;
+  // Le génotype décide de la robe ; sans génotype, on en tire un (au besoin pour une robe donnée)
+  const g2 = sanitizeGenes(genes) || (coatId ? randomGenotypeForCoat(coatId) : randomGenotype());
+  if (isLethal(g2)) g2.O = 'Oo'; // un cheval vivant ne peut pas être O/O
+  const coat = COATS[phenotype(g2)] || COATS.alezan;
 
   const baseBonus = coat.rarity === 'Féerique' ? 22 : coat.rarity === 'Épique' ? 14 : coat.rarity === 'Rare' ? 8 : 0;
 
@@ -34,6 +38,12 @@ export function createHorse({
     name: name || defaultName,
     gender: g,
     coatId: coat.id,
+    genes: g2,
+    // Gris : niveau de blanchiment (0 = robe d'origine) et vitesse propre au cheval
+    greyLevel: 0,
+    greySpeed: isGrey(g2) ? randomGreySpeed() : 1,
+    // Graine du dessin des taches blanches (chaque cheval a son propre motif)
+    patternSeed: Math.floor(Math.random() * 100000) + 1,
     marking: randomFrom(MARKINGS),
     isFoal,
     ageProgress: isFoal ? 0 : 100, // 0..100 -> adult at 100
@@ -95,12 +105,14 @@ export class GameEngine {
 
   createInitialState() {
     nextId = 1;
-    const starterMare = createHorse({ name: 'Pivoine', gender: 'Jument', coatId: 'palomino' });
-    const starterStallion = createHorse({ name: 'Saphir', gender: 'Étalon', coatId: 'bai' });
+    // Une jument alezane et un étalon bai porteurs de « e » et « a » :
+    // leurs poulains peuvent naître alezans, bais ou noirs.
+    const starterMare = createHorse({ name: 'Pivoine', gender: 'Jument', genes: { E: 'ee', A: 'Aa' } });
+    const starterStallion = createHorse({ name: 'Saphir', gender: 'Étalon', genes: { E: 'Ee', A: 'Aa' } });
     const starterFoal = createHorse({
       name: 'Rosée',
       gender: 'Jument',
-      coatId: 'alezan',
+      genes: inherit(starterMare.genes, starterStallion.genes),
       isFoal: true,
       parents: { motherName: 'Pivoine', fatherName: 'Saphir' }
     });
@@ -190,6 +202,7 @@ export class GameEngine {
           horses: data.horses,
           selectedHorseId: data.selectedHorseId ?? data.horses[0]?.id ?? null
         };
+        this.state.horses.forEach(migrateHorse);
         localStorage.setItem(this.saveKey, JSON.stringify({ nextId, state: this.state }));
         return true;
       }
@@ -207,6 +220,7 @@ export class GameEngine {
       if (parsed && parsed.state && Array.isArray(parsed.state.horses)) {
         nextId = parsed.nextId || 20;
         this.state = parsed.state;
+        this.state.horses.forEach(migrateHorse);
         return true;
       }
     } catch {
@@ -223,11 +237,11 @@ export class GameEngine {
   }
 
   refreshMarket() {
-    const poolCoats = ['alezan', 'bai', 'palomino', 'gris', 'noir', 'isabelle', 'pie_lavande'];
     this.marketPool = Array.from({ length: 4 }, () => {
-      const coatId = randomFrom(poolCoats);
-      const horse = createHorse({ coatId });
-      const coat = COATS[coatId];
+      const horse = createHorse({}); // génotype tiré au hasard dans la population
+      // Un cheval gris du marché a déjà plus ou moins blanchi selon son âge
+      if (isGrey(horse.genes)) horse.greyLevel = Math.round(Math.random() * GREY_MAX);
+      const coat = COATS[horse.coatId];
       horse.price = Math.round(coat.value * (0.9 + Math.random() * 0.25));
       return horse;
     });
@@ -262,6 +276,16 @@ export class GameEngine {
       }
       if (fountainLevel > 0) {
         horse.happiness = clamp(horse.happiness + simDt * 0.38 * fountainLevel, 0, 100);
+      }
+
+      // Gris : la robe blanchit avec l'âge (dès la naissance, à un rythme propre au cheval)
+      if (isGrey(horse.genes) && (horse.greyLevel || 0) < GREY_MAX) {
+        const before = greyStage(horse.greyLevel || 0).id;
+        horse.greyLevel = Math.min(GREY_MAX, (horse.greyLevel || 0) + simDt * greyRate(horse));
+        const after = greyStage(horse.greyLevel);
+        if (after.id !== before) {
+          this.notify('toast', `🤍 ${horse.name} grisonne : ${after.name.toLowerCase()} !`);
+        }
       }
 
       // Foal growth (~60s at 1x)
@@ -310,6 +334,22 @@ export class GameEngine {
     if (Math.random() < dt * 0.22) {
       horse.grazingTimer = 2.5 + Math.random() * 3.5;
     }
+  }
+
+  // Nettoie un nom saisi par le joueur ; renvoie null s'il n'est pas valable
+  static cleanHorseName(name) {
+    const t = String(name ?? '').replace(/[<>&"'`]/g, '').replace(/\s+/g, ' ').trim();
+    return t.length >= 2 && t.length <= 20 ? t : null;
+  }
+
+  renameHorse(horseId, name) {
+    const horse = this.getHorse(horseId);
+    const clean = GameEngine.cleanHorseName(name);
+    if (!horse || !clean) return false;
+    horse.name = clean;
+    this.save();
+    this.notify('update');
+    return true;
   }
 
   getHorse(id) {
@@ -377,31 +417,7 @@ export class GameEngine {
   }
 
   predictCoatProbabilities(mare, stallion) {
-    const probs = {};
-    const mCoat = mare.coatId;
-    const sCoat = stallion.coatId;
-
-    let mutation = null;
-    for (const mut of BREEDING_MUTATIONS) {
-      if (
-        (mut.parents[0] === mCoat && mut.parents[1] === sCoat) ||
-        (mut.parents[1] === mCoat && mut.parents[0] === sCoat)
-      ) {
-        mutation = mut;
-        break;
-      }
-    }
-
-    const mutChance = mutation ? mutation.chance : 0;
-    const parentShare = (1 - mutChance) / 2;
-
-    probs[mCoat] = (probs[mCoat] || 0) + parentShare;
-    probs[sCoat] = (probs[sCoat] || 0) + parentShare;
-    if (mutation) {
-      probs[mutation.child] = (probs[mutation.child] || 0) + mutChance;
-    }
-
-    return probs;
+    return predictCoats(mare.genes, stallion.genes);
   }
 
   breed(mareId, stallionId) {
@@ -427,23 +443,14 @@ export class GameEngine {
     }
 
     this.state.coins -= 40;
-    const probs = this.predictCoatProbabilities(mare, stallion);
-    const roll = Math.random();
-    let acc = 0;
-    let chosenCoat = mare.coatId;
-    for (const [cId, p] of Object.entries(probs)) {
-      acc += p;
-      if (roll <= acc) {
-        chosenCoat = cId;
-        break;
-      }
-    }
+    // Le génotype du poulain est fixé dès la conception : la moitié vient de chaque parent
+    const foalGenes = inherit(mare.genes, stallion.genes);
 
     const avgStat = (key) => Math.min(100, Math.round((mare.stats[key] + stallion.stats[key]) / 2 + 2 + Math.random() * 6));
     mare.pregnant = true;
     mare.gestationProgress = 0;
     mare.pendingFoal = {
-      coatId: chosenCoat,
+      genes: foalGenes,
       parents: { motherName: mare.name, fatherName: stallion.name },
       stats: {
         elegance: avgStat('elegance'),
@@ -465,8 +472,20 @@ export class GameEngine {
       return;
     }
     const info = mare.pendingFoal;
+
+    // Frame overo O/O : syndrome du poulain blanc létal, le poulain ne survit pas
+    if (isLethal(info.genes)) {
+      mare.pregnant = false;
+      mare.gestationProgress = 0;
+      mare.pendingFoal = null;
+      this.notify('lethal', { mareName: mare.name, fatherName: info.parents?.fatherName || '?' });
+      this.save();
+      this.notify('update');
+      return;
+    }
+
     const foal = createHorse({
-      coatId: info.coatId,
+      genes: info.genes,
       isFoal: true,
       parents: info.parents,
       stats: info.stats
@@ -480,11 +499,12 @@ export class GameEngine {
     mare.gestationProgress = 0;
     mare.pendingFoal = null;
 
-    const coatName = COATS[foal.coatId].name;
-    this.notify('toast', `🎀 Carnet rose ! ${foal.name} (${coatName}) vient de naître !`);
+    const coatName = horseCoatName(foal);
+    this.notify('toast', `🎀 Carnet rose ! Un poulain (${coatName}) vient de naître !`);
     this.notify('effect', { horseId: foal.id, symbol: '🎀' });
     this.save();
     this.notify('update');
+    this.notify('birth', { horseId: foal.id });
   }
 
   enterCompetition(horseId, compId) {
@@ -547,9 +567,12 @@ export class GameEngine {
     const newHorse = createHorse({
       name: candidate.name,
       gender: candidate.gender,
-      coatId: candidate.coatId,
+      genes: candidate.genes,
       stats: candidate.stats
     });
+    newHorse.marking = candidate.marking;
+    newHorse.greyLevel = candidate.greyLevel || 0;
+    newHorse.patternSeed = candidate.patternSeed || newHorse.patternSeed;
     this.state.horses.push(newHorse);
     this.state.selectedHorseId = newHorse.id;
     this.marketPool.splice(index, 1);
@@ -576,6 +599,117 @@ export class GameEngine {
     }
 
     this.notify('toast', `🪙 ${horse.name} a rejoint un autre haras pour ${value} Écus.`);
+    this.save();
+    this.notify('update');
+  }
+
+  // ---- Cadeaux entre amis ----
+
+  // Vérifie qu'un cheval peut être offert ; renvoie un message d'erreur ou null
+  checkHorseGift(horseId) {
+    const horse = this.getHorse(horseId);
+    if (!horse) return 'Ce cheval est introuvable.';
+    if (this.state.horses.length <= 1) return 'Vous devez garder au moins un cheval dans votre écurie !';
+    return null;
+  }
+
+  // Copie du cheval à envoyer (sans l'état d'animation propre à ce pré)
+  exportHorseForGift(horseId) {
+    const horse = this.getHorse(horseId);
+    if (!horse) return null;
+    const { x, y, vx, vy, dir, animOffset, grazingTimer, ...data } = horse;
+    return JSON.parse(JSON.stringify(data));
+  }
+
+  // Retire le cheval une fois le cadeau bien envoyé
+  removeGiftedHorse(horseId, friendName) {
+    const idx = this.state.horses.findIndex(h => h.id === horseId);
+    if (idx === -1) return;
+    const horse = this.state.horses[idx];
+    this.state.horses.splice(idx, 1);
+    if (this.state.selectedHorseId === horseId) {
+      this.state.selectedHorseId = this.state.horses[0]?.id || null;
+    }
+    this.notify('toast', `🎁 ${horse.name} part rejoindre l'écurie de ${friendName} !`);
+    this.save();
+    this.notify('update');
+  }
+
+  spendGiftCoins(amount, friendName) {
+    this.state.coins = Math.max(0, this.state.coins - amount);
+    this.notify('toast', `🎁 Vous avez offert ${amount} Écus à ${friendName} !`);
+    this.save();
+    this.notify('update');
+  }
+
+  canReceiveHorse() {
+    return this.state.horses.length < this.state.maxBoxes;
+  }
+
+  receiveGiftCoins(amount, fromName) {
+    this.state.coins += amount;
+    this.notify('toast', `💌 ${fromName} vous offre ${amount} Écus !`);
+    this.save();
+    this.notify('update');
+  }
+
+  receiveGiftHorse(data, fromName) {
+    // Le cadeau vient d'un autre joueur : on ne garde que des valeurs sûres
+    const cleanName = (v, fallback) => {
+      const t = String(v ?? '').replace(/[<>&"'`]/g, '').trim().slice(0, 30);
+      return t || fallback;
+    };
+    const num = (v, min, max, d) => (Number.isFinite(Number(v)) ? clamp(Number(v), min, max) : d);
+    const gender = data.gender === 'Étalon' ? 'Étalon' : 'Jument';
+    // Génotype vérifié ; un cheval d'une ancienne version reçoit un génotype selon sa robe
+    const genes = sanitizeGenes(data.genes) || migrateHorse({ coatId: data.coatId }).genes;
+    const fresh = createHorse({ gender, genes });
+    const st = data.stats || {};
+    const pregnant = gender === 'Jument' && data.pregnant === true && !!data.pendingFoal;
+    const pf = data.pendingFoal || {};
+    const horse = {
+      ...fresh,
+      name: cleanName(data.name, fresh.name),
+      marking: MARKINGS.includes(data.marking) ? data.marking : fresh.marking,
+      isFoal: data.isFoal === true,
+      ageProgress: num(data.ageProgress, 0, 100, 100),
+      parents: data.parents ? {
+        motherName: cleanName(data.parents.motherName, '?'),
+        fatherName: cleanName(data.parents.fatherName, '?')
+      } : null,
+      pregnant,
+      gestationProgress: pregnant ? num(data.gestationProgress, 0, 100, 0) : 0,
+      pendingFoal: pregnant ? {
+        genes: sanitizeGenes(pf.genes) || inherit(genes, randomGenotype()),
+        parents: {
+          motherName: cleanName(pf.parents?.motherName, '?'),
+          fatherName: cleanName(pf.parents?.fatherName, '?')
+        },
+        stats: {
+          elegance: num(pf.stats?.elegance, 0, 100, 40),
+          speed: num(pf.stats?.speed, 0, 100, 40),
+          gentleness: num(pf.stats?.gentleness, 0, 100, 40),
+          stamina: num(pf.stats?.stamina, 0, 100, 40)
+        }
+      } : null,
+      hunger: num(data.hunger, 0, 100, 80),
+      energy: num(data.energy, 0, 100, 80),
+      happiness: num(data.happiness, 0, 100, 80),
+      cleanliness: num(data.cleanliness, 0, 100, 80),
+      stats: {
+        elegance: num(st.elegance, 0, 100, fresh.stats.elegance),
+        speed: num(st.speed, 0, 100, fresh.stats.speed),
+        gentleness: num(st.gentleness, 0, 100, fresh.stats.gentleness),
+        stamina: num(st.stamina, 0, 100, fresh.stats.stamina)
+      },
+      ribbons: Math.floor(num(data.ribbons, 0, 9999, 0)),
+      greyLevel: num(data.greyLevel, 0, GREY_MAX, 0),
+      patternSeed: Math.floor(num(data.patternSeed, 1, 100000, fresh.patternSeed)),
+      greySpeed: num(data.greySpeed, 0.5, 1.5, fresh.greySpeed)
+    };
+    this.state.horses.push(horse);
+    this.notify('toast', `💌 ${fromName} vous offre ${horse.name} ! Bienvenue dans votre haras.`);
+    this.notify('effect', { horseId: horse.id, symbol: '🎁' });
     this.save();
     this.notify('update');
   }

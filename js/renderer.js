@@ -1,4 +1,5 @@
 import { COATS } from './data.js';
+import { getHorseRig, RIG } from './horseSprite.js';
 
 export class SceneRenderer {
   constructor(canvas, engine) {
@@ -155,7 +156,8 @@ export class SceneRenderer {
         grazing: !isMoving,
         selected: isSelected
       });
-      this.hitboxes.push({ horseId: horse.id, x: horse.x, y: horse.y - 36, r: 44 });
+      const hs = horse.isFoal ? 0.68 : 1.0;
+      this.hitboxes.push({ horseId: horse.id, x: horse.x, y: horse.y - 52 * hs, r: 50 * hs });
     }
 
     // Butterflies
@@ -281,61 +283,78 @@ export class SceneRenderer {
     ctx.fillStyle = '#f3e8ff';
     ctx.fillRect(0, 420, 960, 40);
 
+    // Disposition qui s'adapte au nombre de boxes pour que tout tienne dans le cadre.
+    // Chaque box est dessiné à une taille de référence puis mis à l'échelle.
     const maxBoxes = state.maxBoxes;
-    const cols = maxBoxes <= 4 ? 4 : maxBoxes <= 6 ? 3 : 4;
-    const rows = Math.ceil(maxBoxes / cols);
-    const boxW = cols === 3 ? 270 : 212;
-    const boxH = rows === 1 ? 310 : 172;
-    const startX = (960 - cols * boxW - (cols - 1) * 18) / 2;
-    const startY = rows === 1 ? 82 : 56;
+    const MARGIN = 20;
+    const TOP = 40;
+    const BOTTOM = 418;
+    let best = null;
+    for (let cols = 2; cols <= 8; cols++) {
+      const rows = Math.ceil(maxBoxes / cols);
+      const W0 = 212;
+      const H0 = rows === 1 ? 300 : 172;
+      const gap = 16;
+      const kW = (960 - 2 * MARGIN - (cols - 1) * gap) / (cols * W0);
+      const kH = (BOTTOM - TOP - (rows - 1) * gap) / (rows * H0);
+      const k = Math.min(kW, kH, 1.25);
+      if (!best || k > best.k + 0.001) best = { cols, rows, W0, H0, gap, k };
+    }
+    const { cols, rows, W0, H0, gap, k } = best;
+    const boxW = W0 * k;
+    const boxH = H0 * k;
+    const startX = (960 - cols * boxW - (cols - 1) * gap) / 2;
+    const startY = TOP + (BOTTOM - TOP - rows * boxH - (rows - 1) * gap) / 2;
 
     for (let i = 0; i < maxBoxes; i++) {
       const col = i % cols;
       const row = Math.floor(i / cols);
-      const bx = startX + col * (boxW + 18);
-      const by = startY + row * (boxH + 18);
+      const bx = startX + col * (boxW + gap);
+      const by = startY + row * (boxH + gap);
       const horse = state.horses[i] || null;
       const isSelected = horse && horse.id === state.selectedHorseId;
+
+      ctx.save();
+      ctx.translate(bx, by);
+      ctx.scale(k, k);
 
       // Box frame
       ctx.fillStyle = '#fffbeb';
       ctx.strokeStyle = isSelected ? '#ec4899' : '#e2b49a';
       ctx.lineWidth = isSelected ? 3.5 : 2;
-      this.roundRect(ctx, bx, by, boxW, boxH, 14, true, true);
+      this.roundRect(ctx, 0, 0, W0, H0, 14, true, true);
 
       // Arched window
       ctx.fillStyle = '#e0f2fe';
       ctx.beginPath();
-      ctx.arc(bx + boxW / 2, by + 34, 18, Math.PI, 0);
-      ctx.lineTo(bx + boxW / 2 + 18, by + 54);
-      ctx.lineTo(bx + boxW / 2 - 18, by + 54);
+      ctx.arc(W0 / 2, 34, 18, Math.PI, 0);
+      ctx.lineTo(W0 / 2 + 18, 54);
+      ctx.lineTo(W0 / 2 - 18, 54);
       ctx.closePath();
       ctx.fill();
 
       // Straw bedding
       const cleanRatio = horse ? horse.cleanliness / 100 : 1;
       ctx.fillStyle = cleanRatio > 0.45 ? '#fde68a' : '#d6b88d';
-      ctx.fillRect(bx + 10, by + boxH - 36, boxW - 20, 26);
+      ctx.fillRect(10, H0 - 36, W0 - 20, 26);
 
       // Wooden half-door
       ctx.fillStyle = '#e6b89c';
-      ctx.fillRect(bx + 8, by + boxH - 58, boxW - 16, 22);
+      ctx.fillRect(8, H0 - 58, W0 - 16, 22);
       ctx.strokeStyle = '#c89678';
       ctx.lineWidth = 1.5;
-      ctx.strokeRect(bx + 8, by + boxH - 58, boxW - 16, 22);
+      ctx.strokeRect(8, H0 - 58, W0 - 16, 22);
 
       // Nameplate
       ctx.fillStyle = '#fff';
-      this.roundRect(ctx, bx + boxW / 2 - 52, by + 6, 104, 22, 10, true, false);
+      this.roundRect(ctx, W0 / 2 - 52, 6, 104, 22, 10, true, false);
       ctx.fillStyle = '#be185d';
       ctx.font = 'bold 12px Nunito, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(horse ? horse.name : `Box ${i + 1} (Libre)`, bx + boxW / 2, by + 21);
+      ctx.fillText(horse ? horse.name : `Box ${i + 1} (Libre)`, W0 / 2, 21);
 
       if (horse) {
-        const hx = bx + boxW / 2;
-        const hy = by + boxH - 42;
-        this.drawHorse(ctx, horse, hx, hy, {
+        this.drawHorse(ctx, horse, W0 / 2, H0 - 42, {
           scale: horse.isFoal ? 0.62 : rows === 1 ? 0.92 : 0.74,
           dir: 1,
           walking: false,
@@ -343,22 +362,35 @@ export class SceneRenderer {
           selected: isSelected,
           hideLabel: true
         });
-        this.hitboxes.push({ horseId: horse.id, x: hx, y: hy - 32, r: 46 });
       } else {
         ctx.fillStyle = '#a78bfa';
         ctx.font = 'bold 13px Nunito, sans-serif';
-        ctx.fillText('✨ Place disponible', bx + boxW / 2, by + boxH / 2 + 8);
+        ctx.fillText('✨ Place disponible', W0 / 2, H0 / 2 + 8);
+      }
+      ctx.restore();
+
+      if (horse) {
+        // Zone de clic : tout le box (plus facile à toucher sur téléphone)
+        this.hitboxes.push({ horseId: horse.id, x: bx + boxW / 2, y: by + boxH / 2, w: boxW, h: boxH });
       }
     }
   }
 
   drawHorse(ctx, horse, x, y, opts) {
     const coat = COATS[horse.coatId] || COATS.alezan;
-    const s = (opts.scale || 1) * 0.88;
+    const rig = getHorseRig(coat, horse.marking, horse.greyLevel, horse.patternSeed);
+    if (!rig) {
+      // Le sprite n'est pas encore chargé : ancien dessin en attendant
+      this.drawHorseVector(ctx, horse, x, y, opts);
+      return;
+    }
+
+    const s = (opts.scale || 1) * 0.92;
     const dir = opts.dir || 1;
-    const walkPhase = opts.walking ? Math.sin(this.time * 6.5 + horse.animOffset) : 0;
-    const headBob = opts.grazing ? 10 : Math.sin(this.time * 2.2 + horse.animOffset) * 1.4;
-    const ink = '#23181e';
+    const off = horse.animOffset || 0;
+    const drawW = 112 * s;
+    const k = drawW / RIG.width; // taille d'un pixel du sprite à l'écran
+    const drawH = RIG.height * k;
 
     ctx.save();
     ctx.translate(x, y);
@@ -366,14 +398,124 @@ export class SceneRenderer {
     // Selection halo
     if (opts.selected) {
       ctx.strokeStyle = '#ec4899';
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 3 * s, 44 * s, 10 * s, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(74, 44, 64, 0.14)';
+    ctx.beginPath();
+    ctx.ellipse(0, 3 * s, 40 * s, 8 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // ---- Pose de la marionnette ----
+    const t = this.time;
+    const walkP = t * 7 + off;
+    const pose = { bob: 0, tilt: 0, neck: 0, tail: 0, legs: {} };
+
+    if (opts.walking) {
+      pose.bob = -Math.abs(Math.cos(walkP)) * 6;
+      pose.neck = Math.sin(walkP * 2) * 0.03;
+      pose.tail = Math.sin(walkP) * 0.1;
+      for (const [name, leg] of Object.entries(RIG.legs)) {
+        const ph = walkP + leg.phase;
+        const isFore = name.endsWith('Fore');
+        const swing = Math.sin(ph) * (isFore ? 0.3 : 0.24);
+        // la jambe se plie quand elle revient vers l'avant (pied levé)
+        const lift = Math.max(0, Math.cos(ph));
+        pose.legs[name] = { hip: swing, knee: -lift * (isFore ? 0.75 : 0.5) };
+      }
+    } else if (opts.grazing) {
+      // Encolure baissée + petits coups de dents
+      pose.neck = -0.95 + Math.sin(t * 5 + off) * 0.04 + Math.sin(t * 0.7 + off) * 0.05;
+      pose.tilt = -0.04;
+      pose.tail = Math.sin(t * 1.3 + off) * 0.12;
+    } else {
+      // Au repos : respiration, tête qui bouge un peu, coup de queue
+      pose.bob = Math.sin(t * 2.2 + off) * 0.8;
+      pose.neck = Math.sin(t * 0.9 + off) * 0.05;
+      const swish = Math.max(0, Math.sin(t * 0.8 + off * 3));
+      pose.tail = Math.sin(t * 6 + off) * 0.18 * swish * swish;
+    }
+
+    const P = rig.parts;
+    const drawPart = (part) => ctx.drawImage(part.canvas, part.x, part.y);
+    const rotAround = ([px, py], a, fn) => {
+      ctx.save();
+      ctx.translate(px, py);
+      ctx.rotate(a);
+      ctx.translate(-px, -py);
+      fn();
+      ctx.restore();
+    };
+    const drawLeg = (name) => {
+      const leg = RIG.legs[name];
+      const lp = pose.legs[name] || { hip: 0, knee: 0 };
+      rotAround(leg.hip, lp.hip, () => {
+        rotAround(leg.kneeP, lp.knee, () => drawPart(P[name + 'Lower']));
+        drawPart(P[name + 'Upper']);
+      });
+    };
+
+    ctx.save();
+    ctx.translate(0, 4 * s);
+    // Le modèle regarde vers la gauche : on le retourne quand dir = 1 (vers la droite)
+    ctx.scale(dir === 1 ? -k : k, k);
+    ctx.translate(0, pose.bob);
+    ctx.rotate(pose.tilt);
+    ctx.translate(-RIG.width / 2, -RIG.height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+
+    rotAround(RIG.tailPivot, pose.tail, () => drawPart(P.tail));
+    drawLeg('farHind');
+    drawLeg('farFore');
+    drawLeg('nearHind');
+    drawLeg('nearFore');
+    drawPart(P.body);
+    rotAround(RIG.neckPivot, pose.neck, () => drawPart(P.neck));
+    ctx.restore();
+
+    // Nameplate & pregnant icon
+    if (!opts.hideLabel) {
+      ctx.font = 'bold 11px Nunito, sans-serif';
+      ctx.textAlign = 'center';
+      const label = horse.pregnant ? `💕 ${horse.name}` : horse.name;
+      const tw = ctx.measureText(label).width + 12;
+      const ly = -drawH - 14;
+      ctx.fillStyle = opts.selected ? '#ec4899' : 'rgba(255,255,255,0.88)';
+      this.roundRect(ctx, -tw / 2, ly, tw, 17, 8, true, false);
+      ctx.fillStyle = opts.selected ? '#ffffff' : '#4a2c40';
+      ctx.fillText(label, 0, ly + 12);
+    }
+
+    ctx.restore();
+  }
+
+  drawHorseVector(ctx, horse, x, y, opts) {
+    const coat = COATS[horse.coatId] || COATS.alezan;
+    const s = (opts.scale || 1) * 0.92;
+    const dir = opts.dir || 1;
+    const walkPhase = opts.walking ? Math.sin(this.time * 6.5 + horse.animOffset) : 0;
+    const headBob = opts.grazing ? 8 : Math.sin(this.time * 2.2 + horse.animOffset) * 1.3;
+    const softEdge = 'rgba(92, 52, 46, 0.22)';
+
+    ctx.save();
+    ctx.translate(x, y);
+
+    // Selection halo
+    if (opts.selected) {
+      ctx.strokeStyle = '#ec4899';
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
       ctx.ellipse(0, 3 * s, 38 * s, 10 * s, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
     // Ground shadow
-    ctx.fillStyle = 'rgba(74, 44, 64, 0.16)';
+    ctx.fillStyle = 'rgba(74, 44, 64, 0.14)';
     ctx.beginPath();
     ctx.ellipse(0, 3 * s, 34 * s, 8 * s, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -381,53 +523,77 @@ export class SceneRenderer {
     ctx.save();
     ctx.scale(dir * s, s);
 
-    // 1. Flowing Tail (tapered locks with outline)
+    // 1. Flowing Tail (soft, layered locks, no harsh outline)
     const tailWave = Math.sin(this.time * 3 + horse.animOffset) * 3.5;
     ctx.fillStyle = coat.mane;
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.7;
-    ctx.lineJoin = 'round';
     ctx.beginPath();
     ctx.moveTo(-30, -54);
-    ctx.bezierCurveTo(-48, -52 + tailWave, -55, -24 + tailWave, -44, -8);
-    ctx.lineTo(-40, -14);
-    ctx.lineTo(-37, -7);
-    ctx.bezierCurveTo(-33, -22, -33, -40, -26, -48);
+    ctx.bezierCurveTo(-48, -52 + tailWave, -56, -24 + tailWave, -44, -7);
+    ctx.quadraticCurveTo(-39, -15, -36, -6);
+    ctx.bezierCurveTo(-32, -22, -33, -40, -25, -48);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
 
-    // 2. Far-side legs (slightly darker cel-shaded)
+    // 2. Far-side legs (softly shaded)
     const swing = walkPhase * 7;
-    this.drawVectorLeg(ctx, -23, -38, -26 - swing * 0.6, 0, coat.body, ink, true, true, horse.marking === 'Balzanes');
-    this.drawVectorLeg(ctx, 21, -38, 19 + swing * 0.6, 0, coat.body, ink, false, true, horse.marking === 'Balzanes');
+    this.drawSmoothLeg(ctx, -23, -38, -26 - swing * 0.6, 0, coat.body, true, true, horse.marking === 'Balzanes');
+    this.drawSmoothLeg(ctx, 20, -38, 18 + swing * 0.6, 0, coat.body, false, true, horse.marking === 'Balzanes');
 
-    // 3. Body (sleek equine barrel, withers, chest, hindquarters)
+    // 3. Unified Body + Neck + Head Silhouette (seamless curves, no boxy seams)
     ctx.save();
+    if (opts.grazing) {
+      // Slightly tilt body/neck forward when grazing
+    }
+
+    const bodyGrad = ctx.createLinearGradient(0, -96, 0, -30);
+    bodyGrad.addColorStop(0, coat.body);
+    bodyGrad.addColorStop(1, coat.body);
+
     ctx.beginPath();
+    // Start at croup -> back -> withers -> arched neck crest -> poll -> forehead -> muzzle -> chin -> throat -> chest -> belly -> hindquarters
     ctx.moveTo(-30, -52);
-    ctx.bezierCurveTo(-24, -64, -8, -62, 2, -60);
-    ctx.bezierCurveTo(12, -59, 20, -64, 26, -60);
-    ctx.bezierCurveTo(35, -54, 36, -40, 27, -34);
-    ctx.bezierCurveTo(12, -31, -12, -32, -26, -37);
-    ctx.bezierCurveTo(-34, -40, -35, -47, -30, -52);
+    ctx.bezierCurveTo(-24, -64, -8, -62, 2, -60); // croup & back
+    ctx.bezierCurveTo(10, -59, 17, -63, 21, -60); // withers
+    if (opts.grazing) {
+      // Grazing: neck bends down gracefully
+      ctx.bezierCurveTo(30, -52, 42, -34, 48, -16);
+      ctx.lineTo(54, -4); // muzzle near grass
+      ctx.bezierCurveTo(50, 2, 42, 0, 38, -8);
+      ctx.bezierCurveTo(34, -20, 28, -32, 28, -36);
+    } else {
+      const hb = headBob * 0.4;
+      ctx.bezierCurveTo(25, -72 + hb, 31, -86 + hb, 36, -94 + hb); // arched neck crest
+      ctx.lineTo(53, -89 + hb); // nose bridge
+      ctx.bezierCurveTo(61, -86 + hb, 63, -80 + hb, 59, -75 + hb); // muzzle tip
+      ctx.bezierCurveTo(54, -73 + hb, 47, -75 + hb, 43, -78 + hb); // chin
+      ctx.bezierCurveTo(38, -77 + hb, 39, -62 + hb, 32, -46); // throatlatch to chest
+    }
+    ctx.bezierCurveTo(34, -39, 30, -34, 24, -34); // chest bottom
+    ctx.bezierCurveTo(10, -31, -12, -32, -26, -37); // belly
+    ctx.bezierCurveTo(-34, -40, -35, -47, -30, -52); // hindquarters
     ctx.closePath();
 
-    ctx.fillStyle = coat.body;
+    ctx.fillStyle = bodyGrad;
     ctx.fill();
 
-    // Clip patterns & belly cel-shading inside body
+    // Clip patterns & soft volume shading inside unified silhouette
     ctx.save();
     ctx.clip();
 
-    // Belly shadow
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.13)';
+    // Soft belly & underside shading
+    ctx.fillStyle = 'rgba(74, 34, 24, 0.14)';
     ctx.beginPath();
-    ctx.ellipse(-2, -32, 34, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(-2, -31, 36, 9, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft top highlight along back & neck
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+    ctx.beginPath();
+    ctx.ellipse(0, -61, 24, 5, 0, 0, Math.PI * 2);
     ctx.fill();
 
     if (coat.pattern === 'dapple') {
-      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.fillStyle = 'rgba(255,255,255,0.42)';
       for (const [dx, dy, dr] of [[-12, -48, 4.5], [2, -45, 4], [-4, -54, 3.5], [14, -48, 4]]) {
         ctx.beginPath();
         ctx.arc(dx, dy, dr, 0, Math.PI * 2);
@@ -449,175 +615,116 @@ export class SceneRenderer {
         ctx.fill();
       }
     }
-    ctx.restore();
 
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.9;
-    ctx.stroke();
-
-    // Subtle anatomical shoulder & flank lines
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(18, -52);
-    ctx.quadraticCurveTo(22, -42, 26, -36);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(-18, -42);
-    ctx.quadraticCurveTo(-22, -39, -25, -36);
-    ctx.stroke();
-    ctx.restore();
-
-    // 4. Near-side legs
-    this.drawVectorLeg(ctx, -17, -38, -19 + swing * 0.6, 2, coat.body, ink, true, false, horse.marking === 'Balzanes');
-    this.drawVectorLeg(ctx, 25, -38, 27 - swing * 0.6, 2, coat.body, ink, false, false, horse.marking === 'Balzanes');
-
-    // 5. Neck, Mane & Sculpted Head
-    ctx.save();
-    ctx.translate(20, -52 + headBob * 0.4);
-    ctx.rotate(opts.grazing ? 0.85 : 0);
-
-    // Neck
-    ctx.fillStyle = coat.body;
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.9;
-    ctx.beginPath();
-    ctx.moveTo(-6, 8);
-    ctx.bezierCurveTo(0, -14, 7, -32, 16, -42);
-    ctx.lineTo(27, -33);
-    ctx.bezierCurveTo(20, -15, 14, 2, 9, 14);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Neck muscle line
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(15, -31);
-    ctx.quadraticCurveTo(10, -14, 6, 4);
-    ctx.stroke();
-
-    // Layered Mane along neck crest
-    ctx.fillStyle = coat.mane;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(14, -42);
-    ctx.quadraticCurveTo(4, -36, 3, -30);
-    ctx.quadraticCurveTo(-1, -24, 0, -18);
-    ctx.quadraticCurveTo(-5, -12, -4, -4);
-    ctx.quadraticCurveTo(2, -10, 6, -22);
-    ctx.quadraticCurveTo(10, -32, 16, -38);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Head
-    ctx.save();
-    ctx.translate(20, -37);
-
-    ctx.fillStyle = coat.body;
-    ctx.lineWidth = 1.9;
-    ctx.beginPath();
-    ctx.moveTo(-6, -8); // poll
-    ctx.lineTo(13, -2); // bridge of nose
-    ctx.bezierCurveTo(21, 1, 24, 7, 20, 12); // muzzle tip
-    ctx.bezierCurveTo(15, 14, 8, 12, 2, 9); // chin
-    ctx.bezierCurveTo(-4, 9, -9, 5, -8, -3); // cheek
-    ctx.closePath();
-    ctx.fill();
-
-    // Lighter soft muzzle tip
-    ctx.save();
-    ctx.clip();
-    ctx.fillStyle = 'rgba(255, 240, 230, 0.35)';
-    ctx.beginPath();
-    ctx.ellipse(19, 8, 7, 6, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Head markings (Étoile / Liste blanche)
-    if (horse.marking === 'Étoile au front') {
-      ctx.fillStyle = '#ffffff';
+    if (!opts.grazing) {
+      const hb = headBob * 0.4;
+      // Soft lighter muzzle tip
+      ctx.fillStyle = 'rgba(255, 242, 232, 0.35)';
       ctx.beginPath();
-      ctx.ellipse(4, -3, 2.5, 3.2, 0.3, 0, Math.PI * 2);
+      ctx.ellipse(58, -79 + hb, 7, 6, 0, 0, Math.PI * 2);
       ctx.fill();
-    } else if (horse.marking === 'Liste blanche') {
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.moveTo(4, -5);
-      ctx.lineTo(18, 4);
-      ctx.lineTo(16, 7);
-      ctx.lineTo(2, -2);
-      ctx.closePath();
-      ctx.fill();
+
+      // Head markings
+      if (horse.marking === 'Étoile au front') {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(44, -90 + hb, 2.4, 3.1, 0.3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (horse.marking === 'Liste blanche') {
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(44, -92 + hb);
+        ctx.lineTo(58, -83 + hb);
+        ctx.lineTo(56, -80 + hb);
+        ctx.lineTo(42, -89 + hb);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     ctx.restore();
 
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.9;
+    // Very subtle soft edge on unified body (re-trace body path cleanly? No, skip harsh stroke!)
+    ctx.strokeStyle = softEdge;
+    ctx.lineWidth = 0.9;
     ctx.stroke();
-
-    // Cheekbone curve
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.arc(-2, 2, 5.5, -0.3, 1.4);
-    ctx.stroke();
-
-    // Pointed Ears (back + front)
-    ctx.fillStyle = coat.body;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(-2, -7);
-    ctx.lineTo(1, -18);
-    ctx.lineTo(5, -7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(-7, -6);
-    ctx.lineTo(-5, -18);
-    ctx.lineTo(-1, -7);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Forelock (tufts)
-    ctx.fillStyle = coat.mane;
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(-3, -8);
-    ctx.quadraticCurveTo(6, -11, 8, -2);
-    ctx.lineTo(4, -4);
-    ctx.lineTo(2, -1);
-    ctx.quadraticCurveTo(-1, -4, -3, -6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Expressive Eye + Eyelash
-    ctx.fillStyle = '#1e141a';
-    ctx.beginPath();
-    ctx.ellipse(5, -1, 2.3, 2.6, -0.15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(5.7, -1.8, 0.9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.moveTo(3, -3);
-    ctx.lineTo(1.5, -4.2);
-    ctx.stroke();
-
-    // Nostril & Smile
-    ctx.fillStyle = 'rgba(35, 24, 30, 0.7)';
-    ctx.beginPath();
-    ctx.ellipse(18, 6, 1.5, 1.0, -0.4, 0, Math.PI * 2);
-    ctx.fill();
-
     ctx.restore();
-    ctx.restore();
+
+    // 4. Near-side legs (seamless blend at shoulder/hip)
+    this.drawSmoothLeg(ctx, -17, -38, -19 + swing * 0.6, 2, coat.body, true, false, horse.marking === 'Balzanes');
+    this.drawSmoothLeg(ctx, 25, -38, 27 - swing * 0.6, 2, coat.body, false, false, horse.marking === 'Balzanes');
+
+    // 5. Mane, Ears, Forelock & Face Details
+    if (!opts.grazing) {
+      const hb = headBob * 0.4;
+
+      // Flowing Mane along neck crest
+      ctx.fillStyle = coat.mane;
+      ctx.beginPath();
+      ctx.moveTo(35, -94 + hb);
+      ctx.quadraticCurveTo(25, -88 + hb, 24, -81 + hb);
+      ctx.quadraticCurveTo(19, -74 + hb, 20, -68 + hb);
+      ctx.quadraticCurveTo(15, -62 + hb, 16, -55);
+      ctx.quadraticCurveTo(22, -60, 26, -72 + hb);
+      ctx.quadraticCurveTo(31, -83 + hb, 37, -90 + hb);
+      ctx.closePath();
+      ctx.fill();
+
+      // Pointed Ears
+      ctx.fillStyle = coat.body;
+      ctx.beginPath();
+      ctx.moveTo(38, -93 + hb);
+      ctx.lineTo(41, -104 + hb);
+      ctx.lineTo(45, -93 + hb);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(33, -92 + hb);
+      ctx.lineTo(35, -104 + hb);
+      ctx.lineTo(39, -93 + hb);
+      ctx.closePath();
+      ctx.fill();
+
+      // Forelock
+      ctx.fillStyle = coat.mane;
+      ctx.beginPath();
+      ctx.moveTo(37, -94 + hb);
+      ctx.quadraticCurveTo(46, -97 + hb, 48, -88 + hb);
+      ctx.lineTo(44, -90 + hb);
+      ctx.lineTo(42, -87 + hb);
+      ctx.quadraticCurveTo(39, -90 + hb, 37, -92 + hb);
+      ctx.closePath();
+      ctx.fill();
+
+      // Expressive Eye + Eyelash + Soft Cheek
+      ctx.fillStyle = '#2d1e2f';
+      ctx.beginPath();
+      ctx.ellipse(45, -88 + hb, 2.3, 2.6, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(45.7, -88.8 + hb, 0.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = '#3b242c';
+      ctx.lineWidth = 1.0;
+      ctx.beginPath();
+      ctx.moveTo(43, -90 + hb);
+      ctx.lineTo(41.5, -91.2 + hb);
+      ctx.stroke();
+
+      ctx.fillStyle = 'rgba(244, 114, 182, 0.28)';
+      ctx.beginPath();
+      ctx.ellipse(47, -82 + hb, 3.2, 2.0, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Soft Nostril
+      ctx.fillStyle = 'rgba(74, 44, 64, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(58, -81 + hb, 1.4, 0.9, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     ctx.restore();
 
     // Nameplate & pregnant icon
@@ -627,17 +734,17 @@ export class SceneRenderer {
       const label = horse.pregnant ? `💕 ${horse.name}` : horse.name;
       const tw = ctx.measureText(label).width + 12;
       ctx.fillStyle = opts.selected ? '#ec4899' : 'rgba(255,255,255,0.88)';
-      this.roundRect(ctx, -tw / 2, -96 * s, tw, 17, 8, true, false);
+      this.roundRect(ctx, -tw / 2, -108 * s, tw, 17, 8, true, false);
       ctx.fillStyle = opts.selected ? '#ffffff' : '#4a2c40';
-      ctx.fillText(label, 0, -84 * s);
+      ctx.fillText(label, 0, -96 * s);
     }
 
     ctx.restore();
   }
 
-  drawVectorLeg(ctx, x1, y1, x2, y2, bodyCol, ink, isHind, isFar, hasSocks) {
+  drawSmoothLeg(ctx, x1, y1, x2, y2, bodyCol, isHind, isFar, hasSocks) {
     ctx.save();
-    const midX = isHind ? x1 - 4.5 : x1 + 2;
+    const midX = isHind ? x1 - 4.2 : x1 + 1.8;
     const midY = (y1 + y2) * 0.52;
 
     ctx.beginPath();
@@ -660,25 +767,20 @@ export class SceneRenderer {
       ctx.fillRect(x2 - 6, y2 - 14, 14, 12);
     }
     if (isFar) {
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+      ctx.fillStyle = 'rgba(74, 34, 24, 0.18)';
       ctx.fillRect(Math.min(x1, x2) - 10, y1 - 2, 24, y2 - y1 + 4);
     }
     ctx.restore();
 
-    ctx.strokeStyle = ink;
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // Hoof
-    ctx.fillStyle = '#4b5563';
+    // Hoof (soft dark grey-brown, no harsh ink)
+    ctx.fillStyle = '#5c4b51';
     ctx.beginPath();
     ctx.moveTo(x2 - 2.2, y2 - 3);
     ctx.lineTo(x2 + 2.2, y2 - 3);
-    ctx.lineTo(x2 + 3.2, y2 + 1.5);
+    ctx.lineTo(x2 + 3.1, y2 + 1.5);
     ctx.lineTo(x2 - 2.4, y2 + 1.5);
     ctx.closePath();
     ctx.fill();
-    ctx.stroke();
 
     ctx.restore();
   }
@@ -700,7 +802,8 @@ export class SceneRenderer {
       const hb = this.hitboxes[i];
       const dx = canvasX - hb.x;
       const dy = canvasY - hb.y;
-      if (dx * dx + dy * dy <= hb.r * hb.r) {
+      // Zone rectangulaire (box de l'écurie) ou ronde (cheval au pré)
+      if (hb.w ? Math.abs(dx) <= hb.w / 2 && Math.abs(dy) <= hb.h / 2 : dx * dx + dy * dy <= hb.r * hb.r) {
         return hb.horseId;
       }
     }

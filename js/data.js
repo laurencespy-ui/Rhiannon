@@ -1,97 +1,11 @@
-export const COATS = {
-  alezan: {
-    id: 'alezan',
-    name: 'Alezan Doré',
-    body: '#c97a4b',
-    mane: '#e6a87c',
-    pattern: 'solid',
-    rarity: 'Commun',
-    value: 120
-  },
-  bai: {
-    id: 'bai',
-    name: 'Bai Cerise',
-    body: '#8b4533',
-    mane: '#2d1e2f',
-    pattern: 'solid',
-    rarity: 'Commun',
-    value: 130
-  },
-  palomino: {
-    id: 'palomino',
-    name: 'Palomino Miel',
-    body: '#e6b85c',
-    mane: '#fff8e7',
-    pattern: 'solid',
-    rarity: 'Rare',
-    value: 220
-  },
-  gris: {
-    id: 'gris',
-    name: 'Gris Pommelé',
-    body: '#cbd5e1',
-    mane: '#94a3b8',
-    pattern: 'dapple',
-    rarity: 'Rare',
-    value: 240
-  },
-  noir: {
-    id: 'noir',
-    name: 'Noir Ébène',
-    body: '#332c3d',
-    mane: '#1a1523',
-    pattern: 'solid',
-    rarity: 'Rare',
-    value: 250
-  },
-  isabelle: {
-    id: 'isabelle',
-    name: 'Isabelle Perle',
-    body: '#f3d5b5',
-    mane: '#5c4033',
-    pattern: 'solid',
-    rarity: 'Épique',
-    value: 380
-  },
-  pie_lavande: {
-    id: 'pie_lavande',
-    name: 'Pie Lavande',
-    body: '#f8fafc',
-    patch: '#c4b5fd',
-    mane: '#a78bfa',
-    pattern: 'pinto',
-    rarity: 'Épique',
-    value: 420
-  },
-  rose_poudre: {
-    id: 'rose_poudre',
-    name: 'Rose Poudré',
-    body: '#fbcfe8',
-    mane: '#fde68a',
-    pattern: 'sparkle',
-    rarity: 'Féerique',
-    value: 680
-  },
-  nuit_etoilee: {
-    id: 'nuit_etoilee',
-    name: 'Nuit Étoilée',
-    body: '#4338ca',
-    mane: '#fcd34d',
-    pattern: 'starry',
-    rarity: 'Féerique',
-    value: 750
-  }
-};
+import { getCoat } from './genetics.js';
 
-export const BREEDING_MUTATIONS = [
-  { parents: ['alezan', 'bai'], child: 'palomino', chance: 0.25 },
-  { parents: ['palomino', 'bai'], child: 'isabelle', chance: 0.28 },
-  { parents: ['gris', 'noir'], child: 'pie_lavande', chance: 0.30 },
-  { parents: ['palomino', 'gris'], child: 'rose_poudre', chance: 0.22 },
-  { parents: ['isabelle', 'pie_lavande'], child: 'rose_poudre', chance: 0.35 },
-  { parents: ['noir', 'pie_lavande'], child: 'nuit_etoilee', chance: 0.25 },
-  { parents: ['rose_poudre', 'nuit_etoilee'], child: 'nuit_etoilee', chance: 0.40 }
-];
+// Robes réalistes : la robe d'un cheval est déduite de son génotype (voir genetics.js).
+// COATS['bai-cr1'] renvoie la fiche de la robe (nom, couleurs, rareté, valeur, explication).
+export const COATS = new Proxy({}, {
+  get: (_, id) => (typeof id === 'string' ? getCoat(id) : undefined),
+  has: (_, id) => typeof id === 'string' && !!getCoat(id)
+});
 
 export const MARKINGS = ['Aucune', 'Étoile au front', 'Liste blanche', 'Balzanes'];
 

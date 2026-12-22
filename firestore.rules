@@ -101,6 +101,87 @@ service cloud.firestore {
       allow delete: if isOwner(userId);
     }
 
+    // ===============================================================
+    // Amis & cadeaux
+    // ===============================================================
+
+    // Annuaire : nom d'écurie normalisé -> uid (pour retrouver un ami par son nom)
+    match /playerNames/{slug} {
+      allow get: if isAuthenticated();
+      allow list: if false;
+      allow create: if isAuthenticated() &&
+                       request.resource.data.keys().hasOnly(['uid', 'name']) &&
+                       request.resource.data.uid == request.auth.uid &&
+                       request.resource.data.name is string &&
+                       request.resource.data.name.size() <= 40;
+      allow update: if isAuthenticated() &&
+                       resource.data.uid == request.auth.uid &&
+                       request.resource.data.keys().hasOnly(['uid', 'name']) &&
+                       request.resource.data.uid == request.auth.uid &&
+                       request.resource.data.name is string &&
+                       request.resource.data.name.size() <= 40;
+      allow delete: if false;
+    }
+
+    // Demandes d'ami : ID = "{from}_{to}"
+    match /friendRequests/{requestId} {
+      allow read: if isAuthenticated() &&
+                     (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                       request.resource.data.keys().hasOnly(['from', 'fromName', 'to', 'toName', 'createdAt']) &&
+                       request.resource.data.from == request.auth.uid &&
+                       request.resource.data.to is string &&
+                       request.resource.data.to != request.auth.uid &&
+                       requestId == request.auth.uid + '_' + request.resource.data.to &&
+                       request.resource.data.fromName is string && request.resource.data.fromName.size() <= 40 &&
+                       request.resource.data.toName is string && request.resource.data.toName.size() <= 40 &&
+                       request.resource.data.createdAt is number;
+      allow update: if false;
+      allow delete: if isAuthenticated() &&
+                       (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+    }
+
+    // Liste d'amis de chaque joueur : /friends/{owner}/list/{other}
+    // Une amitié ne peut être créée que si une demande existe (acceptation).
+    match /friends/{owner}/list/{other} {
+      allow read: if isOwner(owner);
+      allow create: if isAuthenticated() && owner != other &&
+                       request.resource.data.keys().hasOnly(['name', 'since']) &&
+                       request.resource.data.name is string && request.resource.data.name.size() <= 40 &&
+                       request.resource.data.since is number &&
+                       (
+                         (request.auth.uid == owner && exists(/databases/$(database)/documents/friendRequests/$(other + '_' + owner))) ||
+                         (request.auth.uid == other && exists(/databases/$(database)/documents/friendRequests/$(owner + '_' + other)))
+                       );
+      allow update: if false;
+      allow delete: if isAuthenticated() && (request.auth.uid == owner || request.auth.uid == other);
+    }
+
+    // Cadeaux en attente : créés par l'envoyeur, récupérés (supprimés) par le destinataire
+    match /gifts/{giftId} {
+      allow read: if isAuthenticated() &&
+                     (resource.data.to == request.auth.uid || resource.data.from == request.auth.uid);
+      allow create: if isAuthenticated() &&
+                       request.resource.data.keys().hasOnly(['from', 'fromName', 'to', 'type', 'amount', 'horse', 'createdAt']) &&
+                       request.resource.data.from == request.auth.uid &&
+                       request.resource.data.fromName is string && request.resource.data.fromName.size() <= 40 &&
+                       request.resource.data.to is string &&
+                       exists(/databases/$(database)/documents/friends/$(request.auth.uid)/list/$(request.resource.data.to)) &&
+                       request.resource.data.createdAt is number &&
+                       (
+                         (request.resource.data.type == 'coins' &&
+                          request.resource.data.amount is int &&
+                          request.resource.data.amount >= 1 && request.resource.data.amount <= 100000 &&
+                          request.resource.data.horse == null) ||
+                         (request.resource.data.type == 'horse' &&
+                          request.resource.data.amount == 0 &&
+                          request.resource.data.horse is map &&
+                          request.resource.data.horse.size() <= 40)
+                       );
+      allow update: if false;
+      allow delete: if isAuthenticated() && resource.data.to == request.auth.uid;
+    }
+
     // Default deny all other collections and documents
     match /{document=**} {
       allow read, write: if false;
