@@ -73,8 +73,9 @@ service cloud.firestore {
         'updatedAt'
       ];
 
-      return hasOnlyAllowedFields(allowedFields) &&
+      return hasOnlyAllowedFields(allowedFields.concat(['affix'])) &&
              hasRequiredFields(allowedFields) &&
+             (!('affix' in data) || (data.affix is string && data.affix.size() <= 30)) &&
              data.coins is number && data.coins >= 0 &&
              data.ribbons is int && data.ribbons >= 0 &&
              data.day is int && data.day >= 1 &&
@@ -180,6 +181,36 @@ service cloud.firestore {
                        );
       allow update: if false;
       allow delete: if isAuthenticated() && resource.data.to == request.auth.uid;
+    }
+
+    // ===============================================================
+    // Marché entre joueurs
+    // ===============================================================
+    // Une annonce : le cheval est retiré de l'écurie du vendeur et placé ici.
+    //  - un acheteur la passe de « open » à « sold » (une seule fois : transaction)
+    //  - le vendeur supprime l'annonce pour la retirer (open) ou encaisser (sold)
+    match /listings/{listingId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() &&
+                       request.resource.data.keys().hasOnly(['seller', 'sellerName', 'horse', 'price', 'status', 'createdAt']) &&
+                       request.resource.data.seller == request.auth.uid &&
+                       request.resource.data.sellerName is string && request.resource.data.sellerName.size() <= 40 &&
+                       request.resource.data.status == 'open' &&
+                       request.resource.data.price is int &&
+                       request.resource.data.price >= 1 && request.resource.data.price <= 1000000 &&
+                       request.resource.data.horse is map &&
+                       request.resource.data.horse.size() <= 40 &&
+                       request.resource.data.createdAt is number;
+      // Achat : uniquement open -> sold, par quelqu'un d'autre que le vendeur, sans toucher au reste
+      allow update: if isAuthenticated() &&
+                       resource.data.status == 'open' &&
+                       resource.data.seller != request.auth.uid &&
+                       request.resource.data.status == 'sold' &&
+                       request.resource.data.buyer == request.auth.uid &&
+                       request.resource.data.buyerName is string && request.resource.data.buyerName.size() <= 40 &&
+                       request.resource.data.soldAt is number &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'buyer', 'buyerName', 'soldAt']);
+      allow delete: if isAuthenticated() && resource.data.seller == request.auth.uid;
     }
 
     // Default deny all other collections and documents

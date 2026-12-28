@@ -2,6 +2,7 @@ import { GameEngine } from './engine.js';
 import { SceneRenderer } from './renderer.js';
 import { UIController } from './ui.js';
 import { SocialService } from './social.js';
+import { MarketplaceService } from './marketplace.js';
 import { registerStable, loginStable, logoutStable, subscribeAuth } from './auth.js';
 
 const canvas = document.getElementById('game-canvas');
@@ -10,6 +11,8 @@ const renderer = new SceneRenderer(canvas, engine);
 const ui = new UIController(engine, renderer);
 const social = new SocialService(engine);
 ui.setSocial(social);
+const market = new MarketplaceService(engine);
+ui.setMarketplace(market);
 
 let isAuthenticated = false;
 
@@ -74,6 +77,7 @@ authForm.addEventListener('submit', async (e) => {
       document.getElementById('hud-stable-title').textContent = user.displayName || stableInput.value.trim();
       // Le nom d'écurie est enregistré juste après la création du compte : on met l'annuaire à jour
       social.start(user);
+      market.start(user);
     }
     passwordInput.value = '';
   } catch (err) {
@@ -100,9 +104,11 @@ subscribeAuth(async (user) => {
     await engine.setUser(user.uid);
     ui.renderAll();
     social.start(user);
+    market.start(user);
   } else {
     isAuthenticated = false;
     social.stop();
+    market.stop();
     appShell.classList.add('hidden');
     authScreen.classList.remove('hidden');
   }

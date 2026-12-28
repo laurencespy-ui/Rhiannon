@@ -21,36 +21,61 @@ export const STALLION_NAMES = [
   'Flocon', 'Pégase', 'Trésor', 'Aladin'
 ];
 
+// Concours : le cheval affronte « rivals » concurrents de niveau « fieldLevel »,
+// plus un favori de niveau « favoriteLevel ». La forme du jour varie pour tout le monde.
 export const COMPETITIONS = [
   {
     id: 'beaute',
+    rivals: 5,
+    fieldLevel: 40,
+    favoriteLevel: 70,
     name: 'Concours d\'Élégance 🌸',
     desc: 'Met en valeur la grâce, la robe et le bonheur du cheval.',
     stat: 'elegance',
     entryFee: 25,
-    rewardCoins: 90,
+    rewardCoins: 135,
     rewardRibbons: 1,
     minStat: 20
   },
   {
     id: 'galop',
+    rivals: 6,
+    fieldLevel: 50,
+    favoriteLevel: 74,
     name: 'Grand Prix du Pré 💨',
     desc: 'Une course vive à travers les collines fleuries.',
     stat: 'speed',
     entryFee: 45,
-    rewardCoins: 160,
+    rewardCoins: 240,
     rewardRibbons: 2,
     minStat: 35
   },
   {
     id: 'feerique',
+    rivals: 7,
+    fieldLevel: 58,
+    favoriteLevel: 80,
     name: 'Gala des Songes ✨',
     desc: 'Le prestigieux trophée combinant élégance et endurance.',
     stat: 'mixed',
     entryFee: 80,
-    rewardCoins: 300,
+    rewardCoins: 450,
     rewardRibbons: 4,
     minStat: 50
+  },
+  {
+    id: 'cso',
+    type: 'minigame', // se joue : le joueur pilote lui-même le parcours
+    rivals: 7,
+    fieldLevel: 60,
+    favoriteLevel: 78,
+    name: 'Concours de CSO 🏇',
+    desc: 'Pilotez vous-même un parcours de 10 obstacles : suivez le bon tracé et sautez au bon moment.',
+    stat: 'jumping',
+    entryFee: 60,
+    rewardCoins: 420,
+    rewardRibbons: 3,
+    minStat: 40
   }
 ];
 

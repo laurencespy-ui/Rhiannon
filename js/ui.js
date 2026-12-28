@@ -1,5 +1,7 @@
 import { COATS, COMPETITIONS, UPGRADES, MARE_NAMES, STALLION_NAMES } from './data.js';
-import { GameEngine } from './engine.js';
+import { GameEngine, horseFullName, MARKET_REFRESH_COST, FOALING_REST_DAYS, REST_COST } from './engine.js';
+import { MAX_LISTINGS_PER_PLAYER, MAX_LISTING_PRICE } from './marketplace.js';
+import { ShowJumpingGame } from './cso.js';
 import { LOCI, visibleLoci, alleleLabel, horseCoatName, isGrey, greyStage, GREY_MAX } from './genetics.js';
 
 // Génotype lisible, ex. « E/e · A/a » avec info-bulle par gène
@@ -57,6 +59,16 @@ export class UIController {
     // Care all
     document.getElementById('btn-care-all').addEventListener('click', () => {
       this.engine.careAll();
+    });
+
+    // Repos pour tous
+    document.getElementById('btn-rest-all').addEventListener('click', () => {
+      this.engine.restAll();
+    });
+
+    // Brosser tout le monde
+    document.getElementById('btn-groom-all').addEventListener('click', () => {
+      this.engine.groomAll();
     });
 
     // Reset
@@ -327,7 +339,6 @@ export class UIController {
 
     const isNight = s.timeMinutes < 360 || s.timeMinutes >= 1230;
     document.getElementById('hud-time-icon').textContent = isNight ? '🌙' : '☀️';
-    document.getElementById('care-all-cost').textContent = s.horses.length * 6;
 
     const pregnantCount = s.horses.filter(h => h.pregnant).length;
     const badge = document.getElementById('badge-pregnant');
@@ -364,7 +375,7 @@ export class UIController {
         </div>
         <div>
           <div class="horse-title-row">
-            <h3>${horse.name}</h3>
+            <h3>${escapeHtml(horse.name)}${horse.affix ? ` <span class="affix-name">${escapeHtml(horse.affix)}</span>` : ''}</h3>
             ${horse.isFoal ? `<button class="rename-btn" id="btn-rename-horse" data-tooltip="Choisir le nom du poulain" aria-label="Choisir le nom du poulain">✏️</button>` : ''}
             <span class="rarity-tag rarity-${coat.rarity}">${coat.rarity}</span>
           </div>
@@ -399,8 +410,10 @@ export class UIController {
         <button class="action-btn" data-care="feed">🥕 Nourrir (5 🪙)</button>
         <button class="action-btn" data-care="pet">💖 Caresser</button>
         <button class="action-btn" data-care="clean">✨ Brosser</button>
-        <button class="action-btn" data-care="rest">💤 Repos</button>
-        <button class="action-btn" data-care="train" style="grid-column: span 2;">🌟 Entraîner (+2 stats)</button>
+        <button class="action-btn" data-care="rest">💤 Repos (${REST_COST} 🪙)</button>
+        ${horse.lastTrainingDay === this.engine.state.day
+          ? `<button class="action-btn" disabled style="grid-column: span 2;">🌟 Déjà entraîné(e) aujourd'hui</button>`
+          : `<button class="action-btn" data-care="train" style="grid-column: span 2;" data-tooltip="Une séance par jour">🌟 Entraîner (+2 stats)</button>`}
       </div>
 
       <div class="pedigree-box" style="margin-bottom: 10px;">
@@ -408,9 +421,14 @@ export class UIController {
         <br/>🎀 Rubans : ${horse.ribbons}
       </div>
 
-      <button class="btn-danger-soft" id="btn-sell-horse" style="width: 100%;">
-        🪙 Vendre ce cheval (${sellPrice} Écus)
-      </button>
+      <div class="sell-row">
+        <button class="btn-danger-soft" id="btn-sell-horse" data-tooltip="Vente immédiate au prix du haras">
+          🪙 Vendre (${sellPrice} Écus)
+        </button>
+        <button class="btn-soft" id="btn-list-horse" data-tooltip="Fixez votre prix : les autres joueurs pourront l'acheter" data-tooltip-align="right">
+          🌍 Vendre aux joueurs
+        </button>
+      </div>
     `)) return;
 
     contentEl.querySelector('#btn-rename-horse')?.addEventListener('click', () => {
@@ -423,11 +441,13 @@ export class UIController {
       });
     });
 
+    document.getElementById('btn-list-horse').addEventListener('click', () => this.openListHorse(horse));
+
     document.getElementById('btn-sell-horse').addEventListener('click', () => {
       this.confirmModal({
         icon: '🪙',
-        title: `Vendre ${horse.name} ?`,
-        message: `${horse.name} quittera votre écurie pour rejoindre une nouvelle famille. Vous recevrez <strong>${sellPrice} Écus</strong>.`,
+        title: `Vendre ${horseFullName(horse)} ?`,
+        message: `${escapeHtml(horseFullName(horse))} quittera votre écurie pour rejoindre une nouvelle famille. Vous recevrez <strong>${sellPrice} Écus</strong>.`,
         confirmLabel: `Vendre 🪙`,
         cancelLabel: 'Garder',
         danger: true
@@ -475,6 +495,181 @@ export class UIController {
     else show();
   }
 
+  // ---- Marché entre joueurs ----
+
+  setMarketplace(market) {
+    this.market = market;
+    market.subscribe(() => {
+      if (this.activeTab === 'market') this.renderMarketTab();
+    });
+  }
+
+  listingCardHtml(l, mine) {
+    const h = this.market.displayHorse(l);
+    const coat = COATS[h.coatId] || COATS.alezan;
+    const age = h.isFoal ? 'Poulain' : 'Adulte';
+    return `
+      <div class="entity-card listing-card${mine ? ' listing-mine' : ''}">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+          <strong>${h.gender === 'Jument' ? '♀' : '♂'} ${escapeHtml(horseFullName(h))}</strong>
+          <span class="rarity-tag rarity-${coat.rarity}">${coat.rarity}</span>
+        </div>
+        <div style="font-size:0.82rem; color:var(--text-muted); font-weight:700;">${age} • ${escapeHtml(horseCoatName(h))}${h.pregnant ? ' • 💕 pleine' : ''}</div>
+        <div class="genes-row" title="${escapeHtml(coat.desc || '')}">🧬 ${genotypeHtml(h.genes)}</div>
+        <div style="font-size:0.78rem; font-weight:700;">🌸 ${h.stats.elegance} • 💨 ${h.stats.speed} • 🤍 ${h.stats.gentleness} • 🛡️ ${h.stats.stamina}${h.ribbons ? ` • 🎀 ${h.ribbons}` : ''}</div>
+        <div class="listing-seller">${mine ? '🏷️ Votre annonce' : `🏡 Vendu par ${escapeHtml(l.sellerName)}`}</div>
+        ${mine
+          ? `<button class="btn-danger-soft" data-cancel-listing="${escapeHtml(l.id)}">Retirer (${l.price} 🪙)</button>`
+          : `<button class="btn-primary" data-buy-listing="${escapeHtml(l.id)}">Acheter (${l.price} 🪙)</button>`}
+      </div>
+    `;
+  }
+
+  playersMarketHtml() {
+    const m = this.market;
+    if (!m || !m.user) return '';
+    const mine = m.mine.filter((l) => l.status === 'open');
+    const others = m.listings.filter((l) => l.seller !== m.user.uid);
+    return `
+      <div class="players-market">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
+          <h4 style="color:var(--pink-deep);">🌍 Marché des joueurs</h4>
+          <span class="friends-hint" style="margin:0;">Pour vendre : ouvrez la fiche d'un cheval → « 🌍 Vendre aux joueurs »</span>
+        </div>
+        ${mine.length ? `
+          <h5 class="market-subtitle">Mes annonces (${mine.length}/${MAX_LISTINGS_PER_PLAYER})</h5>
+          <div class="cards-grid" style="margin-bottom:14px;">${mine.map((l) => this.listingCardHtml(l, true)).join('')}</div>
+        ` : ''}
+        <h5 class="market-subtitle">Chevaux proposés par les autres joueurs</h5>
+        ${others.length
+          ? `<div class="cards-grid">${others.map((l) => this.listingCardHtml(l, false)).join('')}</div>`
+          : `<div class="friends-empty" style="padding:20px;">Aucun cheval en vente pour l'instant. Soyez le premier à en proposer un !</div>`}
+      </div>
+    `;
+  }
+
+  bindPlayersMarket(el) {
+    const m = this.market;
+    if (!m) return;
+    el.querySelectorAll('[data-buy-listing]').forEach((btn) => btn.addEventListener('click', () => {
+      const l = m.listings.find((x) => x.id === btn.dataset.buyListing);
+      if (!l) return;
+      const h = m.displayHorse(l);
+      this.confirmModal({
+        icon: '🛍️',
+        title: `Acheter ${horseFullName(h)} ?`,
+        message: `${escapeHtml(horseFullName(h))} (${escapeHtml(horseCoatName(h))}) est vendu par <strong>${escapeHtml(l.sellerName)}</strong> pour <strong>${l.price} Écus</strong>. Vous avez ${Math.floor(this.engine.state.coins)} Écus.`,
+        confirmLabel: `Acheter (${l.price} 🪙)`,
+        cancelLabel: 'Annuler',
+        onConfirm: () => m.buy(l.id)
+      });
+    }));
+    el.querySelectorAll('[data-cancel-listing]').forEach((btn) => btn.addEventListener('click', () => {
+      const l = m.mine.find((x) => x.id === btn.dataset.cancelListing);
+      if (!l) return;
+      this.confirmModal({
+        icon: '🏡',
+        title: `Retirer ${l.horse?.name || 'ce cheval'} de la vente ?`,
+        message: 'Le cheval reviendra dans votre écurie.',
+        confirmLabel: 'Retirer',
+        cancelLabel: 'Laisser en vente',
+        onConfirm: () => m.cancelListing(l.id)
+      });
+    }));
+  }
+
+  openListHorse(horse) {
+    const m = this.market;
+    if (!m || !m.user) {
+      this.showToast('🌍 Le marché des joueurs n\'est pas disponible pour le moment.');
+      return;
+    }
+    const suggested = this.engine.getHorseValue(horse);
+    this.confirmModal({
+      icon: '🌍',
+      title: `Vendre ${horseFullName(horse)} aux joueurs`,
+      message: `Fixez librement votre prix. ${escapeHtml(horseFullName(horse))} quittera votre écurie et sera visible par tous les joueurs. ` +
+        `Vous serez payé dès qu'il sera acheté, même si vous n'êtes pas connecté. Vous pouvez retirer l'annonce tant qu'il n'est pas vendu.`,
+      bodyHtml: `
+        <label class="modal-label">Prix de vente (le haras vous en donnerait ${suggested} Écus)</label>
+        <input class="select-input modal-input" type="number" min="1" max="${MAX_LISTING_PRICE}" step="1" inputmode="numeric" value="${suggested}" />
+        <div class="modal-chips">
+          ${[1, 1.5, 2, 3].map((f) => `<button type="button" class="modal-chip" data-price="${Math.round(suggested * f)}">${Math.round(suggested * f)} 🪙</button>`).join('')}
+        </div>
+      `,
+      confirmLabel: 'Mettre en vente 🌍',
+      getValue: (card) => {
+        const p = Math.floor(Number(card.querySelector('.modal-input').value));
+        if (!Number.isFinite(p) || p < 1) return { error: 'Choisissez un prix d\'au moins 1 Écu.' };
+        if (p > MAX_LISTING_PRICE) return { error: 'Le prix maximum est de 1 000 000 Écus.' };
+        return { value: p };
+      },
+      onConfirm: (price) => m.listHorse(horse.id, price)
+    });
+    const card = document.querySelector('.modal-overlay:last-child .modal-card');
+    card?.querySelectorAll('[data-price]').forEach((chip) => chip.addEventListener('click', () => {
+      const input = card.querySelector('.modal-input');
+      input.value = chip.dataset.price;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    }));
+  }
+
+  // ---- Affixe d'élevage ----
+  openAffixModal() {
+    const current = this.engine.state.affix || '';
+    this.confirmModal({
+      icon: '🏷️',
+      title: current ? 'Modifier mon affixe' : 'Choisir mon affixe',
+      message: 'L\'affixe se place après le nom des poulains nés dans votre élevage, par exemple « Pivoine <em>des Lilas</em> ». Laissez vide pour ne plus en mettre.',
+      bodyHtml: `
+        <input class="select-input modal-input" type="text" maxlength="24" value="${escapeHtml(current)}" placeholder="ex. des Lilas, du Soleil, d’Avalon" />
+        <p class="affix-preview"></p>
+      `,
+      confirmLabel: 'Enregistrer',
+      getValue: (card) => {
+        const raw = card.querySelector('.modal-input').value;
+        const clean = raw.trim() ? raw.replace(/[<>&"`]/g, '').replace(/'/g, '’').replace(/\s+/g, ' ').trim() : '';
+        if (clean && (clean.length < 2 || clean.length > 24)) return { error: 'L\'affixe doit faire entre 2 et 24 caractères.' };
+        return { value: clean || '' };
+      }
+    }).then((affix) => {
+      if (affix === false || affix === undefined) return;
+      affix = affix === true ? '' : affix;
+      if (affix === current) return;
+      // Chevaux déjà nés chez nous : faut-il leur donner aussi le nouvel affixe ?
+      const born = this.engine.homeBredHorses().filter((h) => (h.affix || '') !== affix);
+      if (!born.length) {
+        this.engine.setAffix(affix, []);
+        this.showToast(affix ? `🏷️ Affixe enregistré : « ${affix} »` : '🏷️ Affixe retiré');
+        return;
+      }
+      const list = born.slice(0, 6).map((h) => escapeHtml(h.name)).join(', ') + (born.length > 6 ? '…' : '');
+      setTimeout(() => this.confirmModal({
+        icon: '🐴',
+        title: affix ? 'Et vos chevaux déjà nés ?' : 'Retirer l\'affixe existant ?',
+        message: affix
+          ? `${born.length} cheval${born.length > 1 ? 'aux sont nés' : ' est né'} dans votre élevage (${list}). Voulez-vous ${born.length > 1 ? 'leur' : 'lui'} donner aussi l'affixe « ${escapeHtml(affix)} » ?`
+          : `Voulez-vous aussi retirer l'affixe des ${born.length} cheva${born.length > 1 ? 'ux' : 'l'} déjà né${born.length > 1 ? 's' : ''} chez vous (${list}) ?`,
+        confirmLabel: affix ? 'Oui, à tous' : 'Oui, le retirer',
+        cancelLabel: 'Seulement les futurs poulains'
+      }).then((all) => {
+        this.engine.setAffix(affix, all ? born.map((h) => h.id) : []);
+        this.showToast(affix ? `🏷️ Affixe enregistré : « ${affix} »` : '🏷️ Affixe retiré');
+      }), 250);
+    });
+    // Aperçu en direct
+    const card = document.querySelector('.modal-overlay:last-child .modal-card');
+    const input = card?.querySelector('.modal-input');
+    const preview = card?.querySelector('.affix-preview');
+    const update = () => {
+      const v = input.value.trim();
+      preview.innerHTML = v ? `Aperçu : <strong>Pivoine ${escapeHtml(v.replace(/'/g, '’'))}</strong>` : 'Aucun affixe';
+    };
+    input?.addEventListener('input', update);
+    update();
+  }
+
   // ---- Nom des poulains ----
 
   // Ouvre la fenêtre pour nommer un poulain (à la naissance ou plus tard).
@@ -505,6 +700,7 @@ export class UIController {
       message: `${isBirth ? 'Une naissance dans votre haras !' : ''} Robe ${escapeHtml(horseCoatName(horse))}.${parentsTxt} Comment voulez-vous l'appeler ?`,
       bodyHtml: `
         <input class="select-input modal-input" type="text" maxlength="20" value="${escapeHtml(horse.name)}" placeholder="Nom du poulain" />
+        ${horse.affix ? `<p class="affix-preview">Suivi de votre affixe : <strong>… ${escapeHtml(horse.affix)}</strong></p>` : ''}
         ${ideas.length ? `<div class="modal-chips">${ideas.map((n) => `<button type="button" class="modal-chip" data-name="${escapeHtml(n)}">${escapeHtml(n)}</button>`).join('')}</div>` : ''}
       `,
       confirmLabel: 'Choisir ce nom 🎀',
@@ -516,7 +712,7 @@ export class UIController {
       },
       onConfirm: (name) => {
         this.engine.renameHorse(horseId, name);
-        this.showToast(`🎀 Bienvenue à ${name} !`);
+        this.showToast(`🎀 Bienvenue à ${horseFullName({ ...horse, name })} !`);
       }
     }).then(() => this.flushNameQueue());
 
@@ -752,7 +948,7 @@ export class UIController {
       message: `Le cheval quittera votre écurie pour rejoindre celle de ${escapeHtml(friend.name)}. Ce cadeau est définitif.`,
       bodyHtml: `
         <select class="select-input modal-input">
-          ${horses.map((h) => `<option value="${h.id}" ${h.id === this.engine.state.selectedHorseId ? 'selected' : ''}>${h.isFoal ? '🍼' : '🐴'} ${escapeHtml(h.name)} — ${escapeHtml(horseCoatName(h))}${h.pregnant ? ' 💕' : ''}</option>`).join('')}
+          ${horses.map((h) => `<option value="${h.id}" ${h.id === this.engine.state.selectedHorseId ? 'selected' : ''}>${h.isFoal ? '🍼' : '🐴'} ${escapeHtml(horseFullName(h))} — ${escapeHtml(horseCoatName(h))}${h.pregnant ? ' 💕' : ''}</option>`).join('')}
         </select>
       `,
       confirmLabel: 'Offrir 🎁',
@@ -772,7 +968,7 @@ export class UIController {
         return `
           <div class="entity-card ${selected}" data-select-horse="${h.id}" style="cursor: pointer;">
             <div style="display:flex; justify-content:space-between; align-items:center;">
-              <strong style="font-size:1.05rem; color: var(--pink-deep);">${h.isFoal ? '🍼' : '🐴'} ${h.name}</strong>
+              <strong style="font-size:1.05rem; color: var(--pink-deep);">${h.isFoal ? '🍼' : '🐴'} ${escapeHtml(horseFullName(h))}</strong>
               <span class="rarity-tag rarity-${coat.rarity}">${coat.rarity}</span>
             </div>
             <div style="font-size:0.82rem; color: var(--text-muted); font-weight:700;">
@@ -842,12 +1038,21 @@ export class UIController {
     }
 
     if (!this.setHtml(el, `
+      <div class="affix-bar">
+        <div class="affix-info">
+          <strong>🏷️ Affixe de mon élevage</strong>
+          <span>${this.engine.state.affix
+            ? `Les poulains nés chez vous s'appellent « <em>Nom</em> ${escapeHtml(this.engine.state.affix)} ».`
+            : 'Choisissez un affixe : il se placera après le nom de chaque poulain né dans votre élevage.'}</span>
+        </div>
+        <button type="button" id="btn-affix" class="btn-soft">${this.engine.state.affix ? '✏️ Modifier' : '✨ Choisir mon affixe'}</button>
+      </div>
       <div class="breeding-layout">
         <div class="breeding-box">
           <h4>🌸 Choisir la Jument</h4>
           ${mares.length ? `
             <select id="select-mare" class="select-input">
-              ${mares.map(m => `<option value="${m.id}" ${m.id === this.selectedMareId ? 'selected' : ''}>${m.name} — ${horseCoatName(m)}</option>`).join('')}
+              ${mares.map(m => `<option value="${m.id}" ${m.id === this.selectedMareId ? 'selected' : ''}>${escapeHtml(horseFullName(m))} — ${horseCoatName(m)}</option>`).join('')}
             </select>
             ${mare ? `<div style="font-size:0.82rem; font-weight:700;">Élégance ${mare.stats.elegance} • Vitesse ${mare.stats.speed}</div>
             <div class="genes-row">🧬 ${genotypeHtml(mare.genes)}</div>` : ''}
@@ -858,7 +1063,7 @@ export class UIController {
           <h4>👑 Choisir l'Étalon</h4>
           ${stallions.length ? `
             <select id="select-stallion" class="select-input">
-              ${stallions.map(st => `<option value="${st.id}" ${st.id === this.selectedStallionId ? 'selected' : ''}>${st.name} — ${horseCoatName(st)}</option>`).join('')}
+              ${stallions.map(st => `<option value="${st.id}" ${st.id === this.selectedStallionId ? 'selected' : ''}>${escapeHtml(horseFullName(st))} — ${horseCoatName(st)}</option>`).join('')}
             </select>
             ${stallion ? `<div style="font-size:0.82rem; font-weight:700;">Élégance ${stallion.stats.elegance} • Vitesse ${stallion.stats.speed}</div>
             <div class="genes-row">🧬 ${genotypeHtml(stallion.genes)}</div>` : ''}
@@ -880,7 +1085,7 @@ export class UIController {
           <div class="cards-grid">
             ${pregnantMares.map(pm => `
               <div class="entity-card">
-                <strong>💕 ${pm.name}</strong>
+                <strong>💕 ${escapeHtml(horseFullName(pm))}</strong>
                 <div class="progress-track"><div class="progress-fill fill-happiness" style="width:${Math.floor(pm.gestationProgress)}%"></div></div>
                 <span style="font-size:0.8rem; font-weight:700;">Avancement : ${Math.floor(pm.gestationProgress)}%</span>
               </div>
@@ -902,6 +1107,8 @@ export class UIController {
       this.renderBreedingTab();
     });
 
+    document.getElementById('btn-affix')?.addEventListener('click', () => this.openAffixModal());
+
     const btnBreed = document.getElementById('btn-breed');
     if (btnBreed) btnBreed.addEventListener('click', () => {
       this.engine.breed(this.selectedMareId, this.selectedStallionId);
@@ -910,45 +1117,103 @@ export class UIController {
 
   renderCompetitionsTab() {
     const el = document.getElementById('tab-competitions');
-    const adults = this.engine.state.horses.filter(h => !h.isFoal);
-    if (!this.selectedCompHorseId || !adults.some(h => h.id === this.selectedCompHorseId)) {
-      this.selectedCompHorseId = adults[0]?.id || null;
+    const horses = this.engine.state.horses;
+    if (!this.selectedCompHorseId || !horses.some(h => h.id === this.selectedCompHorseId)) {
+      // Par défaut : un cheval qui peut encore concourir aujourd'hui
+      const free = horses.find(h => COMPETITIONS.some(c => !this.engine.competitionBlock(h, c)));
+      this.selectedCompHorseId = (free || horses[0])?.id || null;
     }
+    const horse = this.engine.getHorse(this.selectedCompHorseId);
+    // Chances estimées, recalculées seulement quand le cheval ou ses qualités changent
+    // (sinon le pourcentage bougerait à chaque rafraîchissement)
+    const chanceKey = horse ? `${horse.id}|${JSON.stringify(horse.stats)}|${Math.round((horse.happiness + horse.cleanliness) / 10)}` : '';
+    if (this._chanceKey !== chanceKey) {
+      this._chanceKey = chanceKey;
+      this._chances = {};
+      if (horse) COMPETITIONS.forEach((c) => { this._chances[c.id] = this.engine.estimateWinChance(horse, c, 3000); });
+    }
+    const chances = this._chances || {};
+    const statusOf = (h) => {
+      if (h.lastCompetitionDay === this.engine.state.day) return ' — déjà concouru aujourd\'hui';
+      if (typeof h.lastFoalingDay === 'number' && this.engine.state.day - h.lastFoalingDay < FOALING_REST_DAYS) return ' — repos après poulinage';
+      return '';
+    };
 
-    el.innerHTML = `
-      <div style="margin-bottom:12px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
+    if (!this.setHtml(el, `
+      <div style="margin-bottom:6px; display:flex; align-items:center; gap:12px; flex-wrap:wrap;">
         <strong>Cheval inscrit :</strong>
-        ${adults.length ? `
+        ${horses.length ? `
           <select id="select-comp-horse" class="select-input" style="width:auto; margin:0;">
-            ${adults.map(h => `<option value="${h.id}" ${h.id === this.selectedCompHorseId ? 'selected' : ''}>${h.name} (Énergie ${Math.round(h.energy)}%)</option>`).join('')}
+            ${horses.map(h => `<option value="${h.id}" ${h.id === this.selectedCompHorseId ? 'selected' : ''}>${h.isFoal ? '🍼 ' : ''}${escapeHtml(horseFullName(h))} (Énergie ${Math.round(h.energy)}%)${statusOf(h)}</option>`).join('')}
           </select>
-        ` : '<span style="color:var(--text-muted);">Aucun cheval adulte disponible.</span>'}
+        ` : '<span style="color:var(--text-muted);">Aucun cheval disponible.</span>'}
       </div>
+      <p class="friends-hint" style="margin-bottom:12px;">Le cheval affronte d'autres concurrents : sa forme du jour, ses qualités et son humeur décident du classement. Un concours par cheval et par jour. Les poulains ne participent qu'aux concours d'élégance ; une jument doit se reposer ${FOALING_REST_DAYS} jours après avoir pouliné.</p>
       <div class="cards-grid">
-        ${COMPETITIONS.map(c => `
+        ${COMPETITIONS.map(c => {
+          const block = horse ? this.engine.competitionBlock(horse, c) : 'Aucun cheval disponible.';
+          return `
           <div class="entity-card">
             <strong style="color:var(--pink-deep); font-size:1.05rem;">${c.name}</strong>
             <p style="font-size:0.82rem; color:var(--text-muted);">${c.desc}</p>
             <div style="font-size:0.82rem; font-weight:700;">
-              Prix : 🏆 ${c.rewardCoins} 🪙 + ${c.rewardRibbons} 🎀
+              🥇 ${c.rewardCoins} 🪙 + ${c.rewardRibbons} 🎀 • 🥈 ${Math.round(c.rewardCoins * 0.35)} 🪙 • 🥉 ${Math.round(c.rewardCoins * 0.15)} 🪙
             </div>
-            <button class="btn-primary" data-comp="${c.id}" ${!adults.length ? 'disabled' : ''}>
+            <div class="comp-field">👥 ${c.rivals + 1} concurrents${c.id === 'beaute' ? ' • 🍼 ouvert aux poulains' : ''}</div>
+            ${c.type === 'minigame' ? `<div class="comp-chance mid">🎮 Le résultat dépend de votre pilotage</div>` : ''}
+            ${horse && c.type !== 'minigame' && !(horse.isFoal && c.id !== 'beaute') ? (() => {
+              const pct = chances[c.id];
+              const cls = pct >= 50 ? 'good' : pct >= 20 ? 'mid' : 'low';
+              return `<div class="comp-chance ${cls}">🎯 Chances de victoire de ${escapeHtml(horse.name)} : ${pct < 1 ? 'moins de 1' : '~' + pct}&nbsp;%</div>`;
+            })() : ''}
+            <button class="btn-primary" data-comp="${c.id}" ${block ? 'disabled' : ''}>
               Participer (${c.entryFee} 🪙)
             </button>
+            ${block ? `<div class="comp-block">${escapeHtml(block)}</div>` : ''}
           </div>
-        `).join('')}
+        `;
+        }).join('')}
       </div>
-    `;
+    `)) return;
 
     const sel = document.getElementById('select-comp-horse');
     if (sel) sel.addEventListener('change', (e) => {
       this.selectedCompHorseId = Number(e.target.value);
+      this.renderCompetitionsTab();
     });
 
     el.querySelectorAll('[data-comp]').forEach(btn => {
       btn.addEventListener('click', () => {
-        this.engine.enterCompetition(this.selectedCompHorseId, btn.dataset.comp);
+        if (btn.dataset.comp === 'cso') this.startShowJumping(this.selectedCompHorseId);
+        else this.engine.enterCompetition(this.selectedCompHorseId, btn.dataset.comp);
       });
+    });
+  }
+
+  // Concours de CSO : mini-jeu en plein écran
+  startShowJumping(horseId) {
+    const horse = this.engine.getHorse(horseId);
+    if (!horse) return;
+    const comp = COMPETITIONS.find((c) => c.id === 'cso');
+    const blocked = this.engine.competitionBlock(horse, comp);
+    if (blocked) { this.showToast(blocked); return; }
+    if (this.engine.state.coins < comp.entryFee) { this.showToast(`🪙 Frais d'inscription insuffisants (${comp.entryFee} Écus).`); return; }
+    this.confirmModal({
+      icon: '🏇',
+      title: `CSO avec ${horseFullName(horse)} ?`,
+      message: `Inscription : <strong>${comp.entryFee} Écus</strong>. Vous allez piloter vous-même le parcours de 10 obstacles. ` +
+        `Un abandon compte comme une élimination, et ${escapeHtml(horse.name)} ne pourra plus concourir aujourd'hui.`,
+      confirmLabel: 'S\'inscrire et partir',
+      cancelLabel: 'Pas maintenant'
+    }).then((ok) => {
+      if (!ok || !this.engine.startShowJumping(horseId)) return;
+      const game = new ShowJumpingGame({
+        horse,
+        profile: this.engine.jumpingProfile(horse),
+        onFinish: (result) => this.engine.finishShowJumping(horseId, result),
+        confirm: (opts) => this.confirmModal(opts)
+      });
+      game.open();
     });
   }
 
@@ -956,10 +1221,10 @@ export class UIController {
     const el = document.getElementById('tab-market');
     const s = this.engine.state;
 
-    el.innerHTML = `
+    if (!this.setHtml(el, `
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
         <h4 style="color:var(--pink-deep);">🐴 Chevaux à adopter</h4>
-        <button id="btn-refresh-market" class="btn-soft">🔄 Renouveler les annonces</button>
+        <button id="btn-refresh-market" class="btn-soft" data-tooltip="Nouvelles annonces gratuites chaque matin" ${this.engine.state.coins < MARKET_REFRESH_COST ? 'disabled' : ''}>🔄 Renouveler les annonces (${MARKET_REFRESH_COST} 🪙)</button>
       </div>
       <div class="cards-grid" style="margin-bottom:18px;">
         ${this.engine.marketPool.map((m, idx) => {
@@ -979,6 +1244,8 @@ export class UIController {
         }).join('')}
       </div>
 
+      ${this.playersMarketHtml()}
+
       <h4 style="color:var(--pink-deep); margin-bottom:10px;">✨ Améliorations du Haras</h4>
       <div class="cards-grid">
         ${UPGRADES.map(u => {
@@ -996,11 +1263,12 @@ export class UIController {
           `;
         }).join('')}
       </div>
-    `;
+    `)) return;
+
+    this.bindPlayersMarket(el);
 
     document.getElementById('btn-refresh-market').addEventListener('click', () => {
-      this.engine.refreshMarket();
-      this.renderMarketTab();
+      if (this.engine.buyMarketRefresh()) this.renderMarketTab();
     });
 
     el.querySelectorAll('[data-buy-horse]').forEach(btn => {

@@ -73,6 +73,39 @@ export function createHorse({
   };
 }
 
+// Nom complet d'un cheval : son nom suivi de l'affixe de l'élevage où il est né
+export function horseFullName(horse) {
+  return horse?.affix ? `${horse.name} ${horse.affix}` : (horse?.name || '');
+}
+
+// Nettoie un affixe saisi par le joueur ; '' pour aucun, null s'il n'est pas valable
+export function cleanAffix(value) {
+  const t = String(value ?? '').replace(/[<>&"'`]/g, (c) => (c === "'" ? '’' : '')).replace(/\s+/g, ' ').trim();
+  if (!t) return '';
+  return t.length >= 2 && t.length <= 24 ? t : null;
+}
+
+// Prix pour renouveler les annonces du marché avant le lendemain
+export const MARKET_REFRESH_COST = 50;
+
+// Jours de repos après un poulinage avant de pouvoir participer à un concours
+export const FOALING_REST_DAYS = 2;
+
+// Prix du bouton « Repos pour tous »
+export const REST_ALL_COST = 100;
+
+// Prix du repos d'un seul cheval et du brossage de tout le troupeau
+export const REST_COST = 5;
+export const GROOM_ALL_COST = 50;
+export const FEED_ALL_COST = 100;
+
+// Tirage selon une loi normale (moyenne 0, écart-type 1) : la « forme du jour »
+function gaussian() {
+  let u = 0;
+  while (u === 0) u = Math.random();
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * Math.random());
+}
+
 export class GameEngine {
   constructor() {
     this.uid = null;
@@ -81,7 +114,7 @@ export class GameEngine {
     this.state = this.createInitialState();
     this.listeners = new Set();
     this.marketPool = [];
-    this.refreshMarket();
+    this.refreshMarket({ keep: false }); // annonces provisoires, remplacées au chargement de la partie
   }
 
   async setUser(uid) {
@@ -99,6 +132,8 @@ export class GameEngine {
       this.state = this.createInitialState();
       this.refreshMarket();
       this.save();
+    } else if (!this.loadMarket()) {
+      this.refreshMarket();
     }
     this.notify('reset');
   }
@@ -169,13 +204,14 @@ export class GameEngine {
         ribbons: Math.floor(this.state.ribbons) || 0,
         day: Math.max(1, Math.floor(this.state.day) || 1),
         timeMinutes: clamp(Number(this.state.timeMinutes) || 0, 0, 1439.99),
-        speed: [0, 1, 2, 5].includes(this.state.speed) ? this.state.speed : 1,
+        speed: this.state.speed === 0 ? 0 : 1,
         maxBoxes: clamp(Math.floor(this.state.maxBoxes) || 4, 4, 20),
         upgrades: this.state.upgrades || {},
         horses: (this.state.horses || []).slice(0, 20),
         selectedHorseId: this.state.selectedHorseId ?? null,
         nextId: Math.max(1, Math.floor(nextId) || 1),
-        updatedAt: Date.now()
+        updatedAt: Date.now(),
+        affix: this.state.affix || ''
       };
       await setDoc(doc(db, 'stables', this.uid), payload);
     } catch (err) {
@@ -196,11 +232,12 @@ export class GameEngine {
           ribbons: data.ribbons ?? 0,
           day: data.day ?? 1,
           timeMinutes: data.timeMinutes ?? 9 * 60,
-          speed: data.speed ?? 1,
+          speed: data.speed === 0 ? 0 : 1,
           maxBoxes: data.maxBoxes ?? 4,
           upgrades: data.upgrades ?? { expand_stable: 0, auto_groom: 0, petal_fountain: 0 },
           horses: data.horses,
-          selectedHorseId: data.selectedHorseId ?? data.horses[0]?.id ?? null
+          selectedHorseId: data.selectedHorseId ?? data.horses[0]?.id ?? null,
+          affix: typeof data.affix === 'string' ? data.affix : ''
         };
         this.state.horses.forEach(migrateHorse);
         localStorage.setItem(this.saveKey, JSON.stringify({ nextId, state: this.state }));
@@ -236,7 +273,7 @@ export class GameEngine {
     this.notify('reset');
   }
 
-  refreshMarket() {
+  refreshMarket({ keep = true } = {}) {
     this.marketPool = Array.from({ length: 4 }, () => {
       const horse = createHorse({}); // génotype tiré au hasard dans la population
       // Un cheval gris du marché a déjà plus ou moins blanchi selon son âge
@@ -245,11 +282,47 @@ export class GameEngine {
       horse.price = Math.round(coat.value * (0.9 + Math.random() * 0.25));
       return horse;
     });
+    if (keep) this.saveMarket();
+  }
+
+  // Les annonces sont gardées d'une visite à l'autre (sinon recharger la page les renouvellerait gratuitement)
+  saveMarket() {
+    try {
+      localStorage.setItem(`${this.saveKey}_market`, JSON.stringify(this.marketPool));
+    } catch (e) { /* stockage indisponible */ }
+  }
+
+  loadMarket() {
+    try {
+      const pool = JSON.parse(localStorage.getItem(`${this.saveKey}_market`) || 'null');
+      if (Array.isArray(pool) && pool.length) {
+        pool.forEach(migrateHorse);
+        this.marketPool = pool;
+        return true;
+      }
+    } catch (e) { /* annonces illisibles : on en tire de nouvelles */ }
+    return false;
+  }
+
+  // Renouvellement demandé par le joueur : payant
+  buyMarketRefresh() {
+    if (this.state.coins < MARKET_REFRESH_COST) {
+      this.notify('toast', `🪙 Il faut ${MARKET_REFRESH_COST} Écus pour renouveler les annonces.`);
+      return false;
+    }
+    this.state.coins -= MARKET_REFRESH_COST;
+    this.refreshMarket();
+    this.notify('toast', `🛍️ Nouvelles annonces au marché ! (−${MARKET_REFRESH_COST} Écus)`);
+    this.save();
+    this.notify('update');
+    return true;
   }
 
   tick(dtSeconds) {
     if (this.state.speed === 0) return;
-    const simDt = dtSeconds * this.state.speed;
+    // Plus d'accélération du temps : le jeu tourne en pause ou à vitesse normale
+    if (this.state.speed !== 1) this.state.speed = 1;
+    const simDt = dtSeconds;
 
     // Time progression: 1 real second at 1x = 4 game minutes
     this.state.timeMinutes += simDt * 4;
@@ -257,6 +330,9 @@ export class GameEngine {
       this.state.timeMinutes -= 24 * 60;
       this.state.day += 1;
       this.notify('toast', `☀️ Jour ${this.state.day} se lève sur le Haras !`);
+      // Chaque matin, de nouvelles annonces arrivent gratuitement au marché
+      this.refreshMarket();
+      this.notify('update');
     }
 
     const groomLevel = this.state.upgrades.auto_groom || 0;
@@ -284,7 +360,7 @@ export class GameEngine {
         horse.greyLevel = Math.min(GREY_MAX, (horse.greyLevel || 0) + simDt * greyRate(horse));
         const after = greyStage(horse.greyLevel);
         if (after.id !== before) {
-          this.notify('toast', `🤍 ${horse.name} grisonne : ${after.name.toLowerCase()} !`);
+          this.notify('toast', `🤍 ${horseFullName(horse)} grisonne : ${after.name.toLowerCase()} !`);
         }
       }
 
@@ -294,7 +370,7 @@ export class GameEngine {
         if (horse.ageProgress >= 100) {
           horse.ageProgress = 100;
           horse.isFoal = false;
-          this.notify('toast', `✨ ${horse.name} a bien grandi et est maintenant adulte !`);
+          this.notify('toast', `✨ ${horseFullName(horse)} a bien grandi et est maintenant adulte !`);
         }
       }
 
@@ -334,6 +410,25 @@ export class GameEngine {
     if (Math.random() < dt * 0.22) {
       horse.grazingTimer = 2.5 + Math.random() * 3.5;
     }
+  }
+
+  // Affixe de l'élevage. applyToExisting : liste d'id de chevaux à mettre à jour aussi.
+  setAffix(affix, applyToIds = []) {
+    const clean = cleanAffix(affix);
+    if (clean === null) return false;
+    this.state.affix = clean;
+    for (const id of applyToIds) {
+      const h = this.getHorse(id);
+      if (h) { h.affix = clean; h.bredHere = true; }
+    }
+    this.save();
+    this.notify('update');
+    return true;
+  }
+
+  // Chevaux nés chez nous (ou probablement nés chez nous pour les sauvegardes anciennes)
+  homeBredHorses() {
+    return this.state.horses.filter((h) => h.bredHere || (h.bredHere === undefined && h.parents && !h.giftedFrom));
   }
 
   // Nettoie un nom saisi par le joueur ; renvoie null s'il n'est pas valable
@@ -377,9 +472,18 @@ export class GameEngine {
       horse.happiness = clamp(horse.happiness + 12, 0, 100);
       this.notify('effect', { horseId, symbol: '✨' });
     } else if (action === 'rest') {
+      if (this.state.coins < REST_COST) {
+        this.notify('toast', `🪙 Pas assez d'Écus pour le repos (${REST_COST} Écus).`);
+        return false;
+      }
+      this.state.coins -= REST_COST;
       horse.energy = clamp(horse.energy + 40, 0, 100);
       this.notify('effect', { horseId, symbol: '💤' });
     } else if (action === 'train') {
+      if (horse.lastTrainingDay === this.state.day) {
+        this.notify('toast', `🌟 ${horseFullName(horse)} s'est déjà entraîné(e) aujourd'hui. Revenez demain !`);
+        return false;
+      }
       if (horse.energy < 25 || horse.hunger < 25) {
         this.notify('toast', `🐴 ${horse.name} est trop fatigué(e) ou a faim pour s'entraîner !`);
         return false;
@@ -389,6 +493,7 @@ export class GameEngine {
       horse.stats.elegance = Math.min(100, horse.stats.elegance + 2);
       horse.stats.speed = Math.min(100, horse.stats.speed + 2);
       horse.stats.stamina = Math.min(100, horse.stats.stamina + 2);
+      horse.lastTrainingDay = this.state.day; // une séance par jour et par cheval
       this.notify('effect', { horseId, symbol: '🌟' });
     }
 
@@ -397,21 +502,64 @@ export class GameEngine {
     return true;
   }
 
-  careAll() {
-    const cost = this.state.horses.length * 6;
-    if (this.state.coins < cost) {
-      this.notify('toast', `🪙 Il faut ${cost} Écus pour chouchouter tout le troupeau.`);
+  // Brossage de tout le troupeau, pour un prix fixe
+  groomAll() {
+    if (this.state.horses.every((h) => h.cleanliness >= 100)) {
+      this.notify('toast', '✨ Tous vos chevaux sont déjà tout propres !');
       return;
     }
-    this.state.coins -= cost;
+    if (this.state.coins < GROOM_ALL_COST) {
+      this.notify('toast', `🪙 Il faut ${GROOM_ALL_COST} Écus pour brosser tout le troupeau.`);
+      return;
+    }
+    this.state.coins -= GROOM_ALL_COST;
+    for (const h of this.state.horses) {
+      h.cleanliness = 100;
+      h.happiness = clamp(h.happiness + 12, 0, 100);
+      this.notify('effect', { horseId: h.id, symbol: '✨' });
+    }
+    this.notify('toast', `✨ Tout le troupeau brille ! (−${GROOM_ALL_COST} Écus)`);
+    this.save();
+    this.notify('update');
+  }
+
+  // Repos pour tout le troupeau : toute l'énergie revient, pour un prix fixe
+  restAll() {
+    if (this.state.horses.every((h) => h.energy >= 100)) {
+      this.notify('toast', '💤 Tous vos chevaux sont déjà en pleine forme !');
+      return;
+    }
+    if (this.state.coins < REST_ALL_COST) {
+      this.notify('toast', `🪙 Il faut ${REST_ALL_COST} Écus pour mettre tout le troupeau au repos.`);
+      return;
+    }
+    this.state.coins -= REST_ALL_COST;
+    for (const h of this.state.horses) {
+      h.energy = 100;
+      this.notify('effect', { horseId: h.id, symbol: '💤' });
+    }
+    this.notify('toast', `💤 Tout le troupeau s'est bien reposé ! (−${REST_ALL_COST} Écus)`);
+    this.save();
+    this.notify('update');
+  }
+
+  // Nourrir tout le troupeau, pour un prix fixe
+  careAll() {
+    if (this.state.horses.every((h) => h.hunger >= 100)) {
+      this.notify('toast', '🥕 Tous vos chevaux ont déjà le ventre plein !');
+      return;
+    }
+    if (this.state.coins < FEED_ALL_COST) {
+      this.notify('toast', `🪙 Il faut ${FEED_ALL_COST} Écus pour nourrir tout le troupeau.`);
+      return;
+    }
+    this.state.coins -= FEED_ALL_COST;
     for (const h of this.state.horses) {
       h.hunger = 100;
-      h.happiness = 100;
-      h.cleanliness = 100;
-      h.energy = clamp(h.energy + 25, 0, 100);
-      this.notify('effect', { horseId: h.id, symbol: '💖' });
+      h.happiness = clamp(h.happiness + 10, 0, 100);
+      this.notify('effect', { horseId: h.id, symbol: '🥕' });
     }
-    this.notify('toast', '✨ Tout le troupeau rayonne de bonheur !');
+    this.notify('toast', `🥕 Tout le troupeau s'est régalé ! (−${FEED_ALL_COST} Écus)`);
     this.save();
     this.notify('update');
   }
@@ -451,7 +599,7 @@ export class GameEngine {
     mare.gestationProgress = 0;
     mare.pendingFoal = {
       genes: foalGenes,
-      parents: { motherName: mare.name, fatherName: stallion.name },
+      parents: { motherName: horseFullName(mare), fatherName: horseFullName(stallion) },
       stats: {
         elegance: avgStat('elegance'),
         speed: avgStat('speed'),
@@ -472,6 +620,7 @@ export class GameEngine {
       return;
     }
     const info = mare.pendingFoal;
+    mare.lastFoalingDay = this.state.day; // repos obligatoire avant de reconcourir
 
     // Frame overo O/O : syndrome du poulain blanc létal, le poulain ne survit pas
     if (isLethal(info.genes)) {
@@ -490,6 +639,9 @@ export class GameEngine {
       parents: info.parents,
       stats: info.stats
     });
+    // Né dans notre élevage : il porte notre affixe (fixé à la naissance, comme un nom enregistré)
+    foal.bredHere = true;
+    foal.affix = this.state.affix || '';
     // Place foal near mother
     foal.x = clamp(mare.x + 35, 80, 870);
     foal.y = clamp(mare.y + 15, 220, 405);
@@ -507,17 +659,122 @@ export class GameEngine {
     this.notify('birth', { horseId: foal.id });
   }
 
+  // Raison pour laquelle un cheval ne peut pas participer à ce concours (ou null s'il le peut)
+  competitionBlock(horse, comp) {
+    if (horse.isFoal && comp.id !== 'beaute') {
+      return '🍼 Les poulains ne participent qu\'aux concours d\'élégance.';
+    }
+    if (horse.lastCompetitionDay === this.state.day) {
+      return `📅 ${horseFullName(horse)} a déjà concouru aujourd'hui. Revenez demain !`;
+    }
+    if (typeof horse.lastFoalingDay === 'number' && this.state.day - horse.lastFoalingDay < FOALING_REST_DAYS) {
+      const left = FOALING_REST_DAYS - (this.state.day - horse.lastFoalingDay);
+      return `🍼 ${horseFullName(horse)} a pouliné récemment : encore ${left} jour${left > 1 ? 's' : ''} de repos.`;
+    }
+    if (horse.energy < 30) {
+      return `💤 ${horseFullName(horse)} manque d'énergie pour concourir.`;
+    }
+    return null;
+  }
+
+  // ---- CSO (mini-jeu) ----
+
+  // Qualités utiles au saut : vitesse, endurance et élégance (respect des barres)
+  jumpingProfile(horse) {
+    const s = horse.stats;
+    return {
+      speed: s.speed,
+      skill: Math.round((s.speed + s.stamina + s.elegance) / 3)
+    };
+  }
+
+  // Début d'un parcours : mêmes conditions que les autres concours (payé et compté dès le départ)
+  startShowJumping(horseId) {
+    const horse = this.getHorse(horseId);
+    const comp = COMPETITIONS.find((c) => c.id === 'cso');
+    if (!horse || !comp) return false;
+    const blocked = this.competitionBlock(horse, comp);
+    if (blocked) {
+      this.notify('toast', blocked);
+      return false;
+    }
+    if (this.state.coins < comp.entryFee) {
+      this.notify('toast', `🪙 Frais d'inscription insuffisants (${comp.entryFee} Écus).`);
+      return false;
+    }
+    this.state.coins -= comp.entryFee;
+    horse.energy = clamp(horse.energy - 30, 0, 100);
+    horse.lastCompetitionDay = this.state.day;
+    this.save();
+    this.notify('update');
+    return true;
+  }
+
+  // Fin du parcours : classement face aux concurrents (pénalités puis temps)
+  finishShowJumping(horseId, result) {
+    const horse = this.getHorse(horseId);
+    const comp = COMPETITIONS.find((c) => c.id === 'cso');
+    if (!horse || !comp) return null;
+
+    const allowed = result.timeAllowed;
+    const rivals = Array.from({ length: comp.rivals + 1 }, (_, i) => {
+      const level = i === comp.rivals ? comp.favoriteLevel + gaussian() * 6 : comp.fieldLevel + gaussian() * 10;
+      const pRail = clamp(0.2 - (level - 50) * 0.006, 0.02, 0.4);
+      let faults = 0;
+      for (let k = 0; k < 10; k++) if (Math.random() < pRail) faults += 4;
+      const time = allowed * (0.9 + Math.random() * 0.14) - (level - 60) * 0.05;
+      if (time > allowed) faults += Math.ceil(time - allowed);
+      return { eliminated: Math.random() < 0.05, faults, time };
+    });
+    const me = { eliminated: !!result.eliminated, faults: result.faults, time: result.time, me: true };
+    const all = [...rivals, me].sort((a, b) =>
+      (a.eliminated - b.eliminated) || (a.faults - b.faults) || (a.time - b.time));
+    const place = me.eliminated ? null : all.indexOf(me) + 1;
+    const total = all.length;
+    horse.lastCompetitionPlace = place;
+
+    let prize = 0;
+    let ribbons = 0;
+    if (place === 1) { prize = comp.rewardCoins; ribbons = comp.rewardRibbons; }
+    else if (place === 2) prize = Math.round(comp.rewardCoins * 0.35);
+    else if (place === 3) prize = Math.round(comp.rewardCoins * 0.15);
+    this.state.coins += prize;
+    this.state.ribbons += ribbons;
+    horse.ribbons += ribbons;
+    if (place === 1) this.notify('effect', { horseId: horse.id, symbol: '🏆' });
+    this.save();
+    this.notify('update');
+    return { place, total, prize, ribbons };
+  }
+
+  // Chances estimées (en %) de terminer 1er, pour informer le joueur
+  estimateWinChance(horse, comp, samples = 1500) {
+    if (comp.type === 'minigame') return null; // dépend du pilotage du joueur
+    const scoreBase = comp.stat === 'mixed'
+      ? (horse.stats.elegance + horse.stats.stamina) / 2
+      : horse.stats[comp.stat];
+    const moodBonus = (horse.happiness + horse.cleanliness) / 25;
+    let wins = 0;
+    for (let s = 0; s < samples; s++) {
+      if (Math.random() < 0.05) continue;
+      const mine = scoreBase * 0.8 + moodBonus + gaussian() * 12;
+      let beaten = false;
+      for (let r = 0; r < comp.rivals && !beaten; r++) beaten = comp.fieldLevel + gaussian() * 11 > mine;
+      if (!beaten && comp.favoriteLevel + gaussian() * 12 > mine) beaten = true;
+      if (!beaten) wins++;
+    }
+    return Math.round((wins / samples) * 100);
+  }
+
   enterCompetition(horseId, compId) {
     const horse = this.getHorse(horseId);
     const comp = COMPETITIONS.find(c => c.id === compId);
     if (!horse || !comp) return;
 
-    if (horse.isFoal) {
-      this.notify('toast', '🍼 Les poulains ne peuvent pas encore participer aux concours.');
-      return;
-    }
-    if (horse.energy < 30) {
-      this.notify('toast', `💤 ${horse.name} manque d'énergie pour concourir.`);
+    if (comp.type === 'minigame') return; // se lance depuis l'interface (startShowJumping)
+    const blocked = this.competitionBlock(horse, comp);
+    if (blocked) {
+      this.notify('toast', blocked);
       return;
     }
     if (this.state.coins < comp.entryFee) {
@@ -527,24 +784,43 @@ export class GameEngine {
 
     this.state.coins -= comp.entryFee;
     horse.energy = clamp(horse.energy - 30, 0, 100);
+    horse.lastCompetitionDay = this.state.day; // un seul concours par jour et par cheval
 
+    // Performance du jour : qualité du cheval + humeur + forme (aléatoire)
     const scoreBase = comp.stat === 'mixed'
       ? (horse.stats.elegance + horse.stats.stamina) / 2
       : horse.stats[comp.stat];
-    const moodBonus = (horse.happiness + horse.cleanliness) / 20; // up to +10
-    const totalScore = scoreBase + moodBonus + Math.random() * 18;
-    const threshold = comp.minStat + 22;
+    const moodBonus = (horse.happiness + horse.cleanliness) / 25; // jusqu'à +8
+    const incident = Math.random() < 0.05; // faute, refus, écart... ça arrive même aux meilleurs
+    const mine = incident ? -Infinity : scoreBase * 0.8 + moodBonus + gaussian() * 12;
 
-    if (totalScore >= threshold) {
+    // Les concurrents : un peloton et un favori, chacun avec sa forme du jour
+    const rivals = Array.from({ length: comp.rivals }, () => comp.fieldLevel + gaussian() * 11);
+    rivals.push(comp.favoriteLevel + gaussian() * 12);
+    const place = 1 + rivals.filter((r) => r > mine).length;
+    const total = rivals.length + 1;
+    horse.lastCompetitionPlace = place;
+
+    const name = horseFullName(horse);
+    if (place === 1) {
       this.state.coins += comp.rewardCoins;
       this.state.ribbons += comp.rewardRibbons;
       horse.ribbons += comp.rewardRibbons;
-      this.notify('toast', `🏆 Victoire ! ${horse.name} remporte ${comp.rewardCoins} Écus et ${comp.rewardRibbons} ruban(s) !`);
+      this.notify('toast', `🥇 Victoire ! ${name} termine 1er sur ${total} et remporte ${comp.rewardCoins} Écus et ${comp.rewardRibbons} ruban(s) !`);
       this.notify('effect', { horseId: horse.id, symbol: '🏆' });
+    } else if (place <= 3) {
+      const prize = Math.round(comp.rewardCoins * (place === 2 ? 0.35 : 0.15));
+      this.state.coins += prize;
+      this.notify('toast', `${place === 2 ? '🥈' : '🥉'} ${name} termine ${place}e sur ${total} : ${prize} Écus de prix !`);
+      this.notify('effect', { horseId: horse.id, symbol: place === 2 ? '🥈' : '🥉' });
     } else {
-      const consolation = Math.round(comp.entryFee * 0.6);
-      this.state.coins += consolation;
-      this.notify('toast', `🌸 Bel effort de ${horse.name} ! Prix d'encouragement : ${consolation} Écus.`);
+      // À partir de la 4e place : aucun gain
+      const mishap = comp.stat === 'elegance'
+        ? ['a boudé devant le jury', 'a refusé de trotter en main', 's\'est roulé(e) dans la poussière juste avant de passer']
+        : ['a refusé un obstacle', 'a fait un écart dans la ligne droite', 'a perdu un fer en plein parcours'];
+      this.notify('toast', incident
+        ? `😅 Pas de chance : ${name} ${mishap[Math.floor(Math.random() * mishap.length)]}. Ce sera pour une prochaine fois !`
+        : `🌸 ${name} termine ${place}e sur ${total}. Pas de prix cette fois-ci.`);
     }
 
     this.save();
@@ -576,6 +852,7 @@ export class GameEngine {
     this.state.horses.push(newHorse);
     this.state.selectedHorseId = newHorse.id;
     this.marketPool.splice(index, 1);
+    this.saveMarket();
 
     this.notify('toast', `🐴 Bienvenue à ${newHorse.name} dans votre haras !`);
     this.save();
@@ -598,7 +875,7 @@ export class GameEngine {
       this.state.selectedHorseId = this.state.horses[0]?.id || null;
     }
 
-    this.notify('toast', `🪙 ${horse.name} a rejoint un autre haras pour ${value} Écus.`);
+    this.notify('toast', `🪙 ${horseFullName(horse)} a rejoint un autre haras pour ${value} Écus.`);
     this.save();
     this.notify('update');
   }
@@ -617,7 +894,11 @@ export class GameEngine {
   exportHorseForGift(horseId) {
     const horse = this.getHorse(horseId);
     if (!horse) return null;
-    const { x, y, vx, vy, dir, animOffset, grazingTimer, ...data } = horse;
+    const { x, y, vx, vy, dir, animOffset, grazingTimer, lastCompetitionDay, lastFoalingDay, lastTrainingDay, ...data } = horse;
+    // Chaque joueur a son propre compteur de jours : on transmet des durées, pas des dates
+    data.competedToday = lastCompetitionDay === this.state.day;
+    data.trainedToday = lastTrainingDay === this.state.day;
+    if (typeof lastFoalingDay === 'number') data.daysSinceFoaling = Math.max(0, this.state.day - lastFoalingDay);
     return JSON.parse(JSON.stringify(data));
   }
 
@@ -630,7 +911,7 @@ export class GameEngine {
     if (this.state.selectedHorseId === horseId) {
       this.state.selectedHorseId = this.state.horses[0]?.id || null;
     }
-    this.notify('toast', `🎁 ${horse.name} part rejoindre l'écurie de ${friendName} !`);
+    this.notify('toast', `🎁 ${horseFullName(horse)} part rejoindre l'écurie de ${friendName} !`);
     this.save();
     this.notify('update');
   }
@@ -653,8 +934,9 @@ export class GameEngine {
     this.notify('update');
   }
 
-  receiveGiftHorse(data, fromName) {
-    // Le cadeau vient d'un autre joueur : on ne garde que des valeurs sûres
+  // Cheval venu d'un autre joueur (cadeau ou achat) : on ne garde que des valeurs sûres.
+  // Renvoie un nouveau cheval prêt à être ajouté (sans l'ajouter).
+  sanitizeForeignHorse(data, fromName, origin = 'gift') {
     const cleanName = (v, fallback) => {
       const t = String(v ?? '').replace(/[<>&"'`]/g, '').trim().slice(0, 30);
       return t || fallback;
@@ -703,13 +985,73 @@ export class GameEngine {
         stamina: num(st.stamina, 0, 100, fresh.stats.stamina)
       },
       ribbons: Math.floor(num(data.ribbons, 0, 9999, 0)),
+      affix: cleanAffix(data.affix) || '',
+      bredHere: false,
+      giftedFrom: origin === 'gift' ? cleanName(fromName, '?') : undefined,
+      boughtFrom: origin === 'market' ? cleanName(fromName, '?') : undefined,
+      // Repos imposés conservés quand le cheval change d'écurie (ou revient d'une annonce retirée)
+      lastCompetitionDay: data.competedToday === true ? this.state.day : undefined,
+      lastTrainingDay: data.trainedToday === true ? this.state.day : undefined,
+      lastFoalingDay: Number.isFinite(Number(data.daysSinceFoaling))
+        ? this.state.day - clamp(Math.floor(Number(data.daysSinceFoaling)), 0, 9999)
+        : undefined,
       greyLevel: num(data.greyLevel, 0, GREY_MAX, 0),
       patternSeed: Math.floor(num(data.patternSeed, 1, 100000, fresh.patternSeed)),
       greySpeed: num(data.greySpeed, 0.5, 1.5, fresh.greySpeed)
     };
+    // Pas de champ « undefined » dans la sauvegarde en ligne
+    Object.keys(horse).forEach((k) => horse[k] === undefined && delete horse[k]);
+    return horse;
+  }
+
+  receiveGiftHorse(data, fromName) {
+    const horse = this.sanitizeForeignHorse(data, fromName, 'gift');
     this.state.horses.push(horse);
-    this.notify('toast', `💌 ${fromName} vous offre ${horse.name} ! Bienvenue dans votre haras.`);
+    this.notify('toast', `💌 ${fromName} vous offre ${horseFullName(horse)} ! Bienvenue dans votre haras.`);
     this.notify('effect', { horseId: horse.id, symbol: '🎁' });
+    this.save();
+    this.notify('update');
+  }
+
+  // ---- Marché entre joueurs ----
+
+  // Retire le cheval de l'écurie quand il est mis en vente (il est « en dépôt » sur le marché)
+  removeListedHorse(horseId) {
+    const idx = this.state.horses.findIndex((h) => h.id === horseId);
+    if (idx === -1) return;
+    const horse = this.state.horses[idx];
+    this.state.horses.splice(idx, 1);
+    if (this.state.selectedHorseId === horseId) this.state.selectedHorseId = this.state.horses[0]?.id || null;
+    this.notify('toast', `🌍 ${horseFullName(horse)} est en vente au marché des joueurs.`);
+    this.save();
+    this.notify('update');
+  }
+
+  // Annonce retirée : le cheval revient à l'écurie
+  restoreListedHorse(data) {
+    const horse = this.sanitizeForeignHorse(data, '', 'own');
+    horse.bredHere = data.bredHere === true;
+    this.state.horses.push(horse);
+    this.notify('toast', `🏡 ${horseFullName(horse)} revient dans votre écurie.`);
+    this.save();
+    this.notify('update');
+  }
+
+  // Achat validé sur le marché des joueurs
+  receiveBoughtHorse(data, price, sellerName) {
+    const horse = this.sanitizeForeignHorse(data, sellerName, 'market');
+    this.state.coins = Math.max(0, this.state.coins - price);
+    this.state.horses.push(horse);
+    this.notify('toast', `🛍️ Vous avez acheté ${horseFullName(horse)} à ${sellerName} pour ${price} Écus !`);
+    this.notify('effect', { horseId: horse.id, symbol: '🛍️' });
+    this.save();
+    this.notify('update');
+  }
+
+  // Un de nos chevaux a été vendu : on encaisse
+  receiveSalePayment(price, horseName, buyerName) {
+    this.state.coins += price;
+    this.notify('toast', `🪙 ${buyerName} a acheté ${horseName} : +${price} Écus !`);
     this.save();
     this.notify('update');
   }

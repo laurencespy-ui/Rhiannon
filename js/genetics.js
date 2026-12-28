@@ -8,6 +8,8 @@
 // En interne, chaque allèle est codé par UN caractère (majuscule = allèle muté/dominant,
 // minuscule = allèle « normal »), et affiché avec sa notation usuelle (Cr, nd2, Ch...).
 
+// Les fréquences (freq) servent aux chevaux tirés au hasard (marché, début de partie).
+// Dilutions et panachures y sont volontairement très rares : on les obtient surtout par l'élevage.
 export const LOCI = {
   E: {
     name: 'Extension',
@@ -27,25 +29,25 @@ export const LOCI = {
     name: 'Crème (semi-dominant)',
     alleles: ['C', 'c'],
     labels: { C: 'Cr', c: 'n' },
-    freq: { C: 0.08, c: 0.92 }
+    freq: { C: 0.006, c: 0.994 }
   },
   D: {
     name: 'Dun (dominant)',
     alleles: ['D', 'd'],
     labels: { D: 'D', d: 'nd2' },
-    freq: { D: 0.06, d: 0.94 }
+    freq: { D: 0.005, d: 0.995 }
   },
   Ch: {
     name: 'Champagne (dominant)',
     alleles: ['H', 'h'],
     labels: { H: 'Ch', h: 'n' },
-    freq: { H: 0.03, h: 0.97 }
+    freq: { H: 0.003, h: 0.997 }
   },
   Z: {
     name: 'Silver (dominant, agit sur le noir)',
     alleles: ['Z', 'z'],
     labels: { Z: 'Z', z: 'n' },
-    freq: { Z: 0.04, z: 0.96 }
+    freq: { Z: 0.004, z: 0.996 }
   },
   G: {
     name: 'Gris (dominant, blanchit avec l\'âge)',
@@ -58,37 +60,37 @@ export const LOCI = {
     name: 'Tobiano (dominant)',
     alleles: ['T', 't'],
     labels: { T: 'TO', t: 'n' },
-    freq: { T: 0.05, t: 0.95 }
+    freq: { T: 0.005, t: 0.995 }
   },
   O: {
     name: 'Frame overo (dominant, létal en O/O)',
     alleles: ['O', 'o'],
     labels: { O: 'O', o: 'n' },
-    freq: { O: 0.03, o: 0.97 }
+    freq: { O: 0.003, o: 0.997 }
   },
   SB1: {
     name: 'Sabino 1 (semi-dominant)',
     alleles: ['S', 's'],
     labels: { S: 'SB1', s: 'n' },
-    freq: { S: 0.05, s: 0.95 }
+    freq: { S: 0.005, s: 0.995 }
   },
   SW: {
     name: 'Splashed White (dominant, expression variable)',
     alleles: ['W', 'w'],
     labels: { W: 'SW1', w: 'n' },
-    freq: { W: 0.03, w: 0.97 }
+    freq: { W: 0.003, w: 0.997 }
   },
   LP: {
     name: 'Léopard (semi-dominant)',
     alleles: ['L', 'l'],
     labels: { L: 'LP', l: 'n' },
-    freq: { L: 0.03, l: 0.97 }
+    freq: { L: 0.003, l: 0.997 }
   },
   PATN1: {
     name: 'PATN1 (modificateur du léopard)',
     alleles: ['P', 'p'],
     labels: { P: 'PATN1', p: 'n' },
-    freq: { P: 0.1, p: 0.9 }
+    freq: { P: 0.03, p: 0.97 }
   }
 };
 
@@ -313,11 +315,14 @@ export function getCoat(id) {
     }
   }
 
-  const value = 120 + (f.base === 'noir' ? 40 : f.base === 'bai' ? 10 : 0) +
+  // Score de rareté : chaque gène rare ajoute des points
+  const score = 120 + (f.base === 'noir' ? 40 : f.base === 'bai' ? 10 : 0) +
     (f.cr === 1 ? 90 : f.cr === 2 ? 160 : 0) + (f.d ? 80 : 0) + (f.ch ? 130 : 0) + (f.z ? 110 : 0) + (f.g ? 70 : 0) +
     (f.to ? 90 : 0) + (f.o ? 100 : 0) + (f.sb === 1 ? 50 : f.sb === 2 ? 120 : 0) + (f.sw ? 80 : 0) +
     (f.lp === 1 ? (f.pt ? 170 : 110) : f.lp === 2 ? (f.pt ? 150 : 120) : 0);
-  const rarity = value >= 420 ? 'Féerique' : value >= 300 ? 'Épique' : value >= 190 ? 'Rare' : 'Commun';
+  const rarity = score >= 420 ? 'Féerique' : score >= 300 ? 'Épique' : score >= 190 ? 'Rare' : 'Commun';
+  // Prix : il grimpe de plus en plus vite avec la rareté (au carré du score)
+  const value = Math.round(120 * (score / 120) ** 2 / 5) * 5;
 
   const coat = {
     id,

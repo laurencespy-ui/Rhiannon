@@ -484,3 +484,25 @@ export function getHorseRig(coat, marking, greyLevel = 0, seed = 1) {
   if (rigCache.size > 120) rigCache.delete(rigCache.keys().next().value);
   return rig;
 }
+
+// Couleurs principales d'une robe (corps, crins, extrémités), grisonnement compris.
+// Sert aux vues où le cheval n'est pas dessiné à partir du modèle (mini-jeu CSO).
+export function horseDisplayColors(coat, greyLevel = 0) {
+  const pal = coatPalette(coat);
+  const g = (c, part) => (coat.grey && greyLevel > 0 ? greyify(c, greyLevel, part, 300, 300) : c);
+  const css = (c) => `rgb(${c.map((v) => Math.round(Math.max(0, Math.min(255, v)))).join(',')})`;
+  const body = g(pal.body, 'body');
+  const mane = g(pal.mane, 'mane');
+  const points = g(pal.points, 'points');
+  const dark = body.map((v) => v * 0.78);
+  return {
+    body: css(body),
+    bodyDark: css(dark),
+    bodyLight: css(body.map((v) => v + (255 - v) * 0.18)),
+    mane: css(mane),
+    points: css(points),
+    dorsal: pal.dorsal ? css(g(pal.dorsal, 'mane')) : null,
+    white: coat.white || {},
+    blueEyes: !!coat.blueEyes
+  };
+}

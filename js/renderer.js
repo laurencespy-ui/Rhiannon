@@ -1,5 +1,6 @@
 import { COATS } from './data.js';
 import { getHorseRig, RIG } from './horseSprite.js';
+import { horseFullName } from './engine.js';
 
 export class SceneRenderer {
   constructor(canvas, engine) {
@@ -345,13 +346,20 @@ export class SceneRenderer {
       ctx.lineWidth = 1.5;
       ctx.strokeRect(8, H0 - 58, W0 - 16, 22);
 
-      // Nameplate
+      // Nameplate (largeur et taille adaptées au nom complet, affixe compris)
+      const plate = horse ? horseFullName(horse) : `Box ${i + 1} (Libre)`;
+      let fontPx = 12;
+      ctx.font = `bold ${fontPx}px Nunito, sans-serif`;
+      while (ctx.measureText(plate).width > W0 - 28 && fontPx > 8) {
+        fontPx -= 1;
+        ctx.font = `bold ${fontPx}px Nunito, sans-serif`;
+      }
+      const plateW = Math.max(104, Math.min(W0 - 12, ctx.measureText(plate).width + 18));
       ctx.fillStyle = '#fff';
-      this.roundRect(ctx, W0 / 2 - 52, 6, 104, 22, 10, true, false);
+      this.roundRect(ctx, W0 / 2 - plateW / 2, 6, plateW, 22, 10, true, false);
       ctx.fillStyle = '#be185d';
-      ctx.font = 'bold 12px Nunito, sans-serif';
       ctx.textAlign = 'center';
-      ctx.fillText(horse ? horse.name : `Box ${i + 1} (Libre)`, W0 / 2, 21);
+      ctx.fillText(plate, W0 / 2, 21);
 
       if (horse) {
         this.drawHorse(ctx, horse, W0 / 2, H0 - 42, {
@@ -482,7 +490,7 @@ export class SceneRenderer {
     if (!opts.hideLabel) {
       ctx.font = 'bold 11px Nunito, sans-serif';
       ctx.textAlign = 'center';
-      const label = horse.pregnant ? `💕 ${horse.name}` : horse.name;
+      const label = horse.pregnant ? `💕 ${horseFullName(horse)}` : horseFullName(horse);
       const tw = ctx.measureText(label).width + 12;
       const ly = -drawH - 14;
       ctx.fillStyle = opts.selected ? '#ec4899' : 'rgba(255,255,255,0.88)';
@@ -731,7 +739,7 @@ export class SceneRenderer {
     if (!opts.hideLabel) {
       ctx.font = 'bold 11px Nunito, sans-serif';
       ctx.textAlign = 'center';
-      const label = horse.pregnant ? `💕 ${horse.name}` : horse.name;
+      const label = horse.pregnant ? `💕 ${horseFullName(horse)}` : horseFullName(horse);
       const tw = ctx.measureText(label).width + 12;
       ctx.fillStyle = opts.selected ? '#ec4899' : 'rgba(255,255,255,0.88)';
       this.roundRect(ctx, -tw / 2, -108 * s, tw, 17, 8, true, false);

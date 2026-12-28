@@ -80,9 +80,7 @@
       <div class="hud-controls">
         <div class="speed-group" role="group" aria-label="Vitesse du jeu">
           <button class="speed-btn" data-speed="0" data-tooltip="Mettre le jeu en pause" aria-label="Pause">⏸</button>
-          <button class="speed-btn active" data-speed="1" data-tooltip="Vitesse normale" aria-label="Vitesse normale">1×</button>
-          <button class="speed-btn" data-speed="2" data-tooltip="Temps 2 fois plus rapide" aria-label="Vitesse 2 fois">2×</button>
-          <button class="speed-btn" data-speed="5" data-tooltip="Temps 5 fois plus rapide" aria-label="Vitesse 5 fois">5×</button>
+          <button class="speed-btn active" data-speed="1" data-tooltip="Reprendre le jeu" aria-label="Reprendre le jeu">▶</button>
         </div>
         <button id="btn-reset" class="icon-btn" data-tooltip="Recommencer une nouvelle partie" data-tooltip-align="right" aria-label="Recommencer une nouvelle partie">🔄</button>
         <button id="btn-logout" class="icon-btn" data-tooltip="Se déconnecter" data-tooltip-align="right" aria-label="Se déconnecter">🚪</button>
@@ -99,8 +97,14 @@
             <button id="view-stables" class="view-btn">🏡 Vue des Écuries</button>
           </div>
           <div class="stage-actions">
-            <button id="btn-care-all" class="btn-soft" data-tooltip="Nourrir et caresser tout le troupeau d'un coup">
-              ✨ Tout chouchouter (<span id="care-all-cost">20</span> 🪙)
+            <button id="btn-care-all" class="btn-soft" data-tooltip="Remplit la mangeoire de tous les chevaux">
+              🥕 Nourrir tout le monde (100 🪙)
+            </button>
+            <button id="btn-groom-all" class="btn-soft" data-tooltip="Brosse tous les chevaux : propreté au maximum">
+              🪮 Brosser tout le monde (50 🪙)
+            </button>
+            <button id="btn-rest-all" class="btn-soft" data-tooltip="Rend toute leur énergie à tous les chevaux" data-tooltip-align="right">
+              💤 Repos pour tous (100 🪙)
             </button>
           </div>
         </div>

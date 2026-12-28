@@ -1131,3 +1131,189 @@ canvas {
   [data-tooltip-align="right"]:hover::after { transform: translate(0, 0); }
 }
 [data-tooltip] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Affixe d'élevage */
+.affix-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  background: var(--bg-lavender-soft);
+  border: 1.5px solid var(--border-lavender);
+  border-radius: 16px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+}
+.affix-info { display: flex; flex-direction: column; gap: 2px; font-size: 0.85rem; }
+.affix-info strong { color: var(--lavender-main); }
+.affix-info span { color: var(--text-muted); font-weight: 600; }
+.affix-name { font-size: 0.7em; color: var(--lavender-main); font-style: italic; }
+.affix-preview { margin-top: 8px; font-size: 0.82rem; color: var(--text-muted); font-weight: 600; }
+.affix-preview strong { color: var(--pink-deep); }
+.btn-soft:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+/* Marché des joueurs */
+.players-market {
+  border: 2px dashed var(--border-pink);
+  border-radius: 18px;
+  padding: 14px;
+  margin-bottom: 18px;
+  background: rgba(253, 242, 248, 0.5);
+}
+.market-subtitle {
+  font-size: 0.86rem;
+  color: var(--lavender-main);
+  margin: 4px 0 8px;
+}
+.listing-seller { font-size: 0.78rem; font-weight: 700; color: var(--lavender-main); }
+.listing-mine { border-color: var(--border-lavender); background: var(--bg-lavender-soft); }
+.sell-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.sell-row button { width: 100%; }
+.modal-label { display: block; font-size: 0.8rem; font-weight: 700; color: var(--text-muted); margin-bottom: 6px; }
+.comp-block { font-size: 0.76rem; font-weight: 700; color: var(--text-muted); line-height: 1.35; }
+.comp-field { font-size: 0.78rem; font-weight: 700; color: var(--text-muted); }
+.comp-chance { font-size: 0.8rem; font-weight: 800; border-radius: 10px; padding: 4px 8px; }
+.comp-chance.good { background: #ecfdf5; color: #047857; }
+.comp-chance.mid { background: #fffbeb; color: #b45309; }
+.comp-chance.low { background: #fff1f2; color: #be123c; }
+.stage-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* ---- Mini-jeu CSO ---- */
+.cso-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  background: #0f172a;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.cso-canvas { position: absolute; inset: 0; display: block; }
+.cso-hud {
+  position: absolute;
+  top: 10px; left: 10px; right: 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  pointer-events: none;
+}
+.cso-hud-left { display: flex; flex-wrap: wrap; gap: 6px; max-width: 60%; }
+.cso-chip {
+  background: rgba(255, 255, 255, 0.88);
+  border: 1.5px solid var(--border-pink);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-weight: 800;
+  font-size: 0.82rem;
+  color: var(--text-dark);
+}
+.cso-over { color: #dc2626; }
+.cso-quit {
+  pointer-events: auto;
+  width: 38px; height: 38px;
+  border-radius: 50%;
+  border: 2px solid var(--border-pink);
+  background: rgba(255, 255, 255, 0.9);
+  font-size: 1rem;
+  cursor: pointer;
+}
+.cso-message {
+  position: absolute;
+  top: 30%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(255, 255, 255, 0.94);
+  border-radius: 18px;
+  padding: 10px 20px;
+  font-weight: 900;
+  font-size: clamp(1rem, 3.6vw, 1.6rem);
+  color: var(--pink-deep);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: 92vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cso-message.good { color: #047857; }
+.cso-message.bad { color: #be123c; }
+.cso-message.info { color: var(--lavender-main); font-size: clamp(0.9rem, 3vw, 1.2rem); }
+.cso-controls {
+  position: absolute;
+  left: 0; right: 0; bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0 12px;
+  pointer-events: none;
+}
+.cso-btn {
+  pointer-events: auto;
+  border: none;
+  border-radius: 20px;
+  font-family: inherit;
+  font-weight: 900;
+  color: #fff;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.25);
+  opacity: 0.88;
+  touch-action: manipulation;
+}
+.cso-btn:active { transform: scale(0.95); }
+.cso-left, .cso-right { width: 64px; height: 64px; font-size: 1.6rem; background: rgba(167, 139, 250, 0.9); }
+.cso-jump { width: 150px; height: 76px; font-size: 1.15rem; background: linear-gradient(135deg, #ec4899, #a855f7); }
+@media (hover: hover) and (pointer: fine) {
+  /* Sur ordinateur, on joue au clavier : boutons plus discrets */
+  .cso-controls { opacity: 0.6; }
+}
+.cso-panel {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: rgba(74, 44, 64, 0.35);
+  backdrop-filter: blur(3px);
+  overflow-y: auto;
+}
+.cso-panel.hidden { display: none; }
+.cso-card {
+  background: rgba(255, 255, 255, 0.97);
+  border: 2px solid var(--border-pink);
+  border-radius: 24px;
+  padding: 18px;
+  max-width: 560px;
+  width: 100%;
+  text-align: center;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.25);
+}
+.cso-card h3 { color: var(--pink-deep); margin-bottom: 4px; }
+.cso-sub { color: var(--text-muted); font-weight: 700; font-size: 0.86rem; margin-bottom: 10px; }
+.cso-map { display: block; margin: 0 auto 10px; }
+.cso-rules { text-align: left; font-size: 0.82rem; font-weight: 600; color: var(--text-dark); margin: 0 0 14px 18px; line-height: 1.5; }
+.cso-rules kbd {
+  background: var(--bg-lavender-soft);
+  border: 1px solid var(--border-lavender);
+  border-radius: 6px;
+  padding: 0 5px;
+  font-family: inherit;
+  font-weight: 800;
+}
+.cso-medal { font-size: 3rem; }
+.cso-results {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 12px 0;
+}
+.cso-results div {
+  background: var(--bg-rose-soft);
+  border-radius: 14px;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+.cso-results strong { font-size: 1.05rem; color: var(--pink-deep); }
